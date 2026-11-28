@@ -1,0 +1,20 @@
+version: 2
+
+project_name: frameguin
+
+builds:
+  - builder: rust
+    skip: true
+
+checksum:
+  disable: true
+
+release:
+  disable: true
+
+publishers:
+  - name: homebrew
+    # The release workflow already builds and uploads this archive.
+    extra_files:
+      - glob: release-assets/frameguin-{{ .Version }}-x86_64-linux.tar.xz
+    cmd: bash packaging/render-homebrew.sh {{ .Version }} {{ .Tag }} {{ sha256 .ArtifactPath }}

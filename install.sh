@@ -70,7 +70,9 @@ if [ "${1:-}" = "--uninstall" ]; then
     for ((i = 0; i < ${#files[@]}; i += 3)); do
         rm -f "${files[i + 2]}"
     done
-    rm -rf /var/lib/frameguin
+    if [ "${2:-}" != "--keep-state" ]; then
+        rm -rf /var/lib/frameguin
+    fi
     systemctl daemon-reload
     gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
     echo "uninstalled. Per-user autostart entries remain; remove yours with:"

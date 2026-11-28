@@ -72,6 +72,19 @@ below. Otherwise write the notes as [Writing the release
 notes](#writing-the-release-notes) describes and publish. Until then `get.sh`
 still installs the previous release.
 
+## Homebrew tap
+
+Create the public `valeronm/homebrew-frameguin` repository with an initial
+commit. Set the `TAP_GITHUB_TOKEN` Actions secret in `valeronm/frameguin` to a
+token with Contents read/write access to the tap. Its default branch must
+allow the token to push.
+
+Publishing a stable GitHub release triggers the Homebrew workflow. GoReleaser
+uses the release tag for the version and hashes the uploaded x86_64 Linux
+tarball. The workflow writes the resulting cask to `Casks/frameguin.rb` in the
+tap only when the release is GitHub's latest. The first stable release with
+this workflow in its tag makes the Homebrew install command available.
+
 ## Writing the release notes
 
 One bullet per change a user can see, never one per commit: most of a range is

@@ -82,8 +82,32 @@ Frameguin needs:
   (preinstalled on Ubuntu). Without it there is no tray menu, and **Start at
   login** leaves nothing visible.
 
-Both ways install a prebuilt release, built for x86_64 only; on other
-architectures, build from source. With the install script:
+The prebuilt release is for x86_64 Linux. On other architectures, build from source.
+
+### Homebrew
+
+With Homebrew 7 or newer and the system dependencies above installed, run:
+
+```sh
+brew tap valeronm/frameguin
+brew trust --cask valeronm/frameguin/frameguin
+brew install --cask valeronm/frameguin/frameguin
+```
+
+Homebrew runs the system installer with `sudo` to register the daemon. Launch
+Frameguin from the app grid or run `frameguin`. To update or remove it:
+
+```sh
+brew upgrade --cask frameguin
+brew uninstall --cask frameguin
+```
+
+After updating, relaunch Frameguin if it was running. Homebrew keeps saved
+settings in `/var/lib/frameguin` when it updates or removes the app.
+
+### Release tarball
+
+With the install script:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/valeronm/frameguin/main/packaging/get.sh | sh
