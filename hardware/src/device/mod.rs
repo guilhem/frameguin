@@ -1,6 +1,7 @@
 //! The devices, one module each: what detects it, the mirror it keeps, and
-//! the facets it offers — its control trait from `frameguin_contract`, its
-//! [`crate::part::Part`], or both.
+//! the facets it offers — its control trait from `frameguin_contract`, the
+//! [`Identity`] it is listed by as a part, or both. A part and no control is
+//! a module whose `detect` answers that identity alone.
 //!
 //! A device holds only the roles it needs — a `dyn` transport, and a
 //! `Mirror` for what it cannot read back — so its logic runs against stubs
@@ -30,27 +31,20 @@ use std::sync::Arc;
 use frameguin_contract::Board;
 
 use crate::device::battery::Battery;
-use crate::device::camera::Camera;
 use crate::device::charging_led::ChargingLed;
 use crate::device::chassis::Chassis;
-use crate::device::display::Display;
-use crate::device::fingerprint::Fingerprint;
-use crate::device::mainboard::Mainboard;
-use crate::device::memory::Module;
 use crate::device::ports::Ports;
 use crate::device::power_led::PowerLed;
 use crate::device::privacy_switches::PrivacySwitches;
-use crate::device::storage::Drive;
 use crate::device::thermal::Thermal;
 use crate::device::touchpad::Touchpad;
 use crate::device::touchscreen::Touchscreen;
 use crate::device::usb::Usb;
-use crate::device::wifi::Wifi;
 use crate::dmi;
 use crate::ec::Ec;
 use crate::lifetime::{self, Holders};
 use crate::mirror::Mirrors;
-use crate::part::{Identity, Part};
+use crate::part::Identity;
 use crate::restore::Restore;
 use crate::state::{StateFile, Store};
 use crate::usb::devices as bus_devices;
@@ -97,28 +91,26 @@ pub fn detect() -> Detected {
     });
     let power_led = ec.as_ref().and_then(|ec| PowerLed::detect(ec, &mirrors));
     let battery = ec.as_ref().and_then(|ec| Battery::detect(ec, &mirrors));
-    let mainboard = Mainboard::detect(&board, ec.as_deref());
-    let memory = Module::detect();
-    let drives = Drive::detect();
-    let radios = Wifi::detect();
-    let displays = Display::detect(controller_firmware);
+    let mainboard = mainboard::detect(&board, ec.as_deref());
+    let memory = memory::detect();
+    let drives = storage::detect();
+    let radios = wifi::detect();
+    let displays = display::detect(controller_firmware);
     // One walk of the USB bus for every part read off it, as the HID bus
     // above.
     let bus = bus_devices();
-    let camera = Camera::detect(&bus);
-    let fingerprint = Fingerprint::detect(&bus);
+    let camera = camera::detect(&bus);
+    let fingerprint = fingerprint::detect(&bus);
     let parts = mainboard
-        .iter()
-        .map(Part::identity)
-        .chain(battery.iter().map(Part::identity))
-        .chain(touchpad.iter().map(Part::identity))
-        .chain(memory.iter().map(Part::identity))
-        .chain(drives.iter().map(Part::identity))
-        .chain(radios.iter().map(Part::identity))
-        .chain(displays.iter().map(Part::identity))
-        .chain(camera.iter().map(Part::identity))
-        .chain(fingerprint.iter().map(Part::identity))
-        .cloned()
+        .into_iter()
+        .chain(battery.iter().map(Battery::identity).cloned())
+        .chain(touchpad.iter().map(Touchpad::identity).cloned())
+        .chain(memory)
+        .chain(drives)
+        .chain(radios)
+        .chain(displays)
+        .chain(camera)
+        .chain(fingerprint)
         .collect();
     Detected {
         devices: Devices {

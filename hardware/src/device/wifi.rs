@@ -1,45 +1,30 @@
 //! The Wi-Fi module, read for the bill of materials alone.
 
-use crate::part::{self, Detail, Identity, Part, PartKind};
+use crate::part::{self, Detail, Identity, PartKind};
 use crate::udev::{self, PciNames};
 use crate::wireless::{self, Radio};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Wifi {
-    identity: Identity,
+pub(crate) fn detect() -> Vec<Identity> {
+    wireless::radios()
+        .iter()
+        .map(|radio| of(radio, &udev::pci_names(&radio.function.address)))
+        .collect()
 }
 
-impl Part for Wifi {
-    fn identity(&self) -> &Identity {
-        &self.identity
-    }
-}
-
-impl Wifi {
-    pub(crate) fn detect() -> Vec<Self> {
-        wireless::radios()
-            .iter()
-            .map(|radio| Self::of(radio, &udev::pci_names(&radio.function.address)))
-            .collect()
-    }
-
-    /// The running firmware is the driver's answer to an ethtool ioctl rather
-    /// than a sysfs attribute, so the part carries none.
-    fn of(radio: &Radio, named: &PciNames) -> Self {
-        let Radio { function, mac } = radio;
-        Self {
-            identity: Identity {
-                details: mac.clone().map(Detail::MacAddress).into_iter().collect(),
-                ..part::of_pci(PartKind::Wifi, function.vendor, function.device, named)
-            },
-        }
+/// The running firmware is the driver's answer to an ethtool ioctl rather
+/// than a sysfs attribute, so the part carries none.
+fn of(radio: &Radio, named: &PciNames) -> Identity {
+    let Radio { function, mac } = radio;
+    Identity {
+        details: mac.clone().map(Detail::MacAddress).into_iter().collect(),
+        ..part::of_pci(PartKind::Wifi, function.vendor, function.device, named)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Wifi;
-    use crate::part::{Detail, Part, PartKind};
+    use super::of;
+    use crate::part::{Detail, PartKind};
     use crate::pci::Function;
     use crate::udev::PciNames;
     use crate::wireless::Radio;
@@ -71,7 +56,7 @@ mod tests {
 
     #[test]
     fn a_radio_is_a_part_under_the_database_s_words() {
-        let identity = Wifi::of(&discrete(), &named()).identity().clone();
+        let identity = of(&discrete(), &named());
         assert_eq!(identity.kind, PartKind::Wifi);
         assert_eq!(identity.vendor, "14c3");
         assert_eq!(identity.vendor_name, "MEDIATEK Corp.");
@@ -94,7 +79,7 @@ mod tests {
             },
             ..discrete()
         };
-        let identity = Wifi::of(&cnvi, &unnamed()).identity().clone();
+        let identity = of(&cnvi, &unnamed());
         assert_eq!(identity.id, "pci:8086:e440");
         assert!(identity.model.is_empty());
     }
@@ -105,6 +90,6 @@ mod tests {
             mac: None,
             ..discrete()
         };
-        assert!(Wifi::of(&silent, &named()).identity().details.is_empty());
+        assert!(of(&silent, &named()).details.is_empty());
     }
 }

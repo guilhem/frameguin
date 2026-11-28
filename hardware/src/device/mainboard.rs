@@ -8,69 +8,54 @@ use crate::dmi;
 use crate::ec::Ec;
 use crate::esrt;
 use crate::mei;
-use crate::part::{Detail, Firmware, FirmwareKind, Identity, Part, PartKind};
+use crate::part::{Detail, Firmware, FirmwareKind, Identity, PartKind};
 use crate::pd;
 
-pub(crate) struct Mainboard {
-    identity: Identity,
+/// The board, named by its own part number, on any machine that
+/// publishes one. `ec` is None where there is no Framework EC, which
+/// costs the board its EC version and nothing else.
+pub(crate) fn detect(board: &Board, ec: Option<&Ec>) -> Option<Identity> {
+    let firmware = [bios(), ec_firmware(ec)]
+        .into_iter()
+        .flatten()
+        .chain(pd_firmware(&ec.map(Ec::pd_versions).unwrap_or_default()))
+        .chain(esrt::retimers().into_iter().map(|(controller, version)| {
+            Firmware::new(FirmwareKind::Retimer(controller), &version)
+        }))
+        .chain(
+            mei::version().map(|version| Firmware::new(FirmwareKind::ManagementEngine, &version)),
+        )
+        .collect();
+    Some(identity(
+        &dmi::field("board_vendor").unwrap_or_default(),
+        board.product(),
+        &dmi::field("board_name")?,
+        &dmi::field("board_serial").unwrap_or_default(),
+        dmi::field("product_sku").filter(|sku| !sku.is_empty()),
+        firmware,
+    ))
 }
 
-impl Part for Mainboard {
-    fn identity(&self) -> &Identity {
-        &self.identity
-    }
-}
-
-impl Mainboard {
-    /// The board, named by its own part number, on any machine that
-    /// publishes one. `ec` is None where there is no Framework EC, which
-    /// costs the board its EC version and nothing else.
-    pub(crate) fn detect(board: &Board, ec: Option<&Ec>) -> Option<Self> {
-        let firmware = [bios(), ec_firmware(ec)]
-            .into_iter()
-            .flatten()
-            .chain(pd_firmware(&ec.map(Ec::pd_versions).unwrap_or_default()))
-            .chain(esrt::retimers().into_iter().map(|(controller, version)| {
-                Firmware::new(FirmwareKind::Retimer(controller), &version)
-            }))
-            .chain(
-                mei::version()
-                    .map(|version| Firmware::new(FirmwareKind::ManagementEngine, &version)),
-            )
-            .collect();
-        Some(Self::new(
-            &dmi::field("board_vendor").unwrap_or_default(),
-            board.product(),
-            &dmi::field("board_name")?,
-            &dmi::field("board_serial").unwrap_or_default(),
-            dmi::field("product_sku").filter(|sku| !sku.is_empty()),
-            firmware,
-        ))
-    }
-
-    /// `product` is the machine the board is sold for, which is how the
-    /// board's generation is spoken of.
-    fn new(
-        vendor: &str,
-        product: &str,
-        part_number: &str,
-        serial: &str,
-        sku: Option<String>,
-        firmware: Vec<Firmware>,
-    ) -> Self {
-        Self {
-            identity: Identity {
-                kind: PartKind::Mainboard,
-                vendor: vendor.to_owned(),
-                vendor_name: String::new(),
-                model: product.to_owned(),
-                part_number: part_number.to_owned(),
-                serial: serial.to_owned(),
-                id: format!("dmi-board:{part_number}"),
-                firmware,
-                details: sku.map(Detail::Sku).into_iter().collect(),
-            },
-        }
+/// `product` is the machine the board is sold for, which is how the
+/// board's generation is spoken of.
+fn identity(
+    vendor: &str,
+    product: &str,
+    part_number: &str,
+    serial: &str,
+    sku: Option<String>,
+    firmware: Vec<Firmware>,
+) -> Identity {
+    Identity {
+        kind: PartKind::Mainboard,
+        vendor: vendor.to_owned(),
+        vendor_name: String::new(),
+        model: product.to_owned(),
+        part_number: part_number.to_owned(),
+        serial: serial.to_owned(),
+        id: format!("dmi-board:{part_number}"),
+        firmware,
+        details: sku.map(Detail::Sku).into_iter().collect(),
     }
 }
 
@@ -119,13 +104,13 @@ fn pd_firmware(versions: &[[u8; pd::VERSION_LEN]]) -> Vec<Firmware> {
 
 #[cfg(test)]
 mod tests {
-    use super::Mainboard;
-    use crate::part::{Detail, Firmware, FirmwareKind, Part, PartKind};
+    use super::identity;
+    use crate::part::{Detail, Firmware, FirmwareKind, PartKind};
     use crate::testing::PD_VERSION;
 
     #[test]
     fn a_board_is_identified_by_its_part_number_and_named_for_its_machine() {
-        let board = Mainboard::new(
+        let identity = identity(
             "Framework",
             "Laptop 13 Pro (Intel Core Ultra Series 3)",
             "FRANMJCP07",
@@ -133,7 +118,6 @@ mod tests {
             Some("FRANVXCP07".to_owned()),
             vec![Firmware::new(FirmwareKind::Bios, "03.02")],
         );
-        let identity = board.identity();
         assert_eq!(identity.kind, PartKind::Mainboard);
         assert_eq!(identity.part_number, "FRANMJCP07");
         assert_eq!(identity.id, "dmi-board:FRANMJCP07");
@@ -144,8 +128,8 @@ mod tests {
 
     #[test]
     fn a_board_whose_firmware_states_no_sku_carries_no_detail() {
-        let board = Mainboard::new("Framework", "Laptop", "FRANFG000B", "", None, Vec::new());
-        assert!(board.identity().details.is_empty());
+        let board = identity("Framework", "Laptop", "FRANFG000B", "", None, Vec::new());
+        assert!(board.details.is_empty());
     }
 
     #[test]

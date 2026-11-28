@@ -1,14 +1,13 @@
 //! Direct access to the hardware: the transports, the roles a device needs
 //! of them, and the devices over those roles.
 //!
-//! A device is a thing detection finds on the machine. What it offers is
-//! said by the traits it implements: a control trait from `frameguin_contract`
-//! where it can be read and set, [`part::Part`] where it is something a
-//! person bought. This crate is the one implementation of the control
-//! traits that touches the machine. The daemon serves it over the bus; the
-//! app implements the same traits by calling the daemon; a test implements
-//! them with a stub. A process linking this crate has hardware access,
-//! which is why only the daemon does.
+//! A device is a thing detection finds on the machine. What it offers is a
+//! control trait from `frameguin_contract` where it can be read and set, and
+//! a [`part::Identity`] where it is something a person bought. This crate is
+//! the one implementation of the control traits that touches the machine. The
+//! daemon serves it over the bus; the app implements the same traits by
+//! calling the daemon; a test implements them with a stub. A process linking
+//! this crate has hardware access, which is why only the daemon does.
 //!
 //! The transport modules divide by how the machine is reached, so the
 //! filename answers which way: `ec` the EC, `led` the kernel's LED class,

@@ -13,7 +13,7 @@ use frameguin_contract::{
 use crate::ec::{Charger, Ec, NO_CURRENT_LIMIT_MA, Pack};
 use crate::lifetime::Lifetime;
 use crate::mirror::{Mirror, Mirrors};
-use crate::part::{Identity, Part};
+use crate::part::Identity;
 use crate::restore::{Restorable, Wanted};
 
 const KEY_CURRENT_LIMIT: &str = "charge_current_limit";
@@ -103,10 +103,8 @@ impl Battery {
             Ok(())
         }
     }
-}
 
-impl Part for Battery {
-    fn identity(&self) -> &Identity {
+    pub(crate) fn identity(&self) -> &Identity {
         &self.identity
     }
 }

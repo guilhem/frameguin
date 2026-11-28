@@ -9,7 +9,7 @@ use frameguin_contract::{
 
 use crate::lifetime::Lifetime;
 use crate::mirror::{Mirror, Mirrors};
-use crate::part::{self, Firmware, FirmwareKind, Identity, Part, PartKind};
+use crate::part::{self, Firmware, FirmwareKind, Identity, PartKind};
 use crate::state::Stored;
 use crate::touchpad::{self, HapticPad};
 use crate::udev;
@@ -81,13 +81,11 @@ impl Touchpad {
     }
 }
 
-impl Part for Touchpad {
-    fn identity(&self) -> &Identity {
+impl Touchpad {
+    pub(crate) fn identity(&self) -> &Identity {
         &self.identity
     }
-}
 
-impl Touchpad {
     pub fn mirrored(&self) -> bool {
         self.haptic_intensity.current().is_some() || self.click_force.current().is_some()
     }
@@ -154,7 +152,6 @@ mod tests {
     use frameguin_contract::{ClickForce, DeviceError, TouchpadControl};
 
     use super::{KEY_CLICK_FORCE, KEY_HAPTIC_INTENSITY, Touchpad};
-    use crate::part::Part;
     use crate::state::Store;
     use crate::testing::{Haptic, Memory, OTHER_SYSTEMS, mirrors, ready, touchpad_identity};
 

@@ -2,7 +2,7 @@
 
 use framework_lib::ccgx::hid::FRAMEWORK_VID;
 
-use crate::part::{self, Identity, Part, PartKind};
+use crate::part::{self, Identity, PartKind};
 use crate::usb::{self, BusDevice};
 
 /// The module fitted to the Laptop 13 and 16, and the Laptop 12's own.
@@ -10,39 +10,24 @@ use crate::usb::{self, BusDevice};
 /// out — and that feature is libusb, for a read that is two sysfs files.
 const WEBCAM_PIDS: [u16; 2] = [0x001c, 0x001d];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Camera {
-    identity: Identity,
-}
-
-impl Part for Camera {
-    fn identity(&self) -> &Identity {
-        &self.identity
-    }
-}
-
-impl Camera {
-    /// Framework's own ids and no other: the modules of earlier generations
-    /// announce ids nothing here knows, and a camera answering for a part
-    /// nobody sold reads exactly like one that is right.
-    pub(crate) fn detect(bus: &[BusDevice]) -> Option<Self> {
-        usb::matching(bus, FRAMEWORK_VID, &WEBCAM_PIDS).map(|device| Self {
-            identity: part::of_usb(PartKind::Camera, device),
-        })
-    }
+/// Framework's own ids and no other: the modules of earlier generations
+/// announce ids nothing here knows, and a camera answering for a part
+/// nobody sold reads exactly like one that is right.
+pub(crate) fn detect(bus: &[BusDevice]) -> Option<Identity> {
+    usb::matching(bus, FRAMEWORK_VID, &WEBCAM_PIDS)
+        .map(|device| part::of_usb(PartKind::Camera, device))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Camera;
-    use crate::part::{Firmware, FirmwareKind, Part, PartKind};
+    use super::detect;
+    use crate::part::{Firmware, FirmwareKind, PartKind};
     use crate::testing::{reader, webcam};
     use crate::usb::BusDevice;
 
     #[test]
     fn the_module_is_a_part_under_its_own_words() {
-        let camera = Camera::detect(&[reader(), webcam()]).expect("the module was found");
-        let identity = camera.identity();
+        let identity = detect(&[reader(), webcam()]).expect("the module was found");
         assert_eq!(identity.kind, PartKind::Camera);
         assert_eq!(identity.vendor, "32ac");
         assert_eq!(identity.vendor_name, "Framework");
@@ -62,8 +47,8 @@ mod tests {
             product: "Laptop 12 Webcam Module".to_owned(),
             ..webcam()
         };
-        let camera = Camera::detect(&[twelve]).expect("the module was found");
-        assert_eq!(camera.identity().id, "usb:32ac:001d");
+        let identity = detect(&[twelve]).expect("the module was found");
+        assert_eq!(identity.id, "usb:32ac:001d");
     }
 
     #[test]
@@ -74,11 +59,11 @@ mod tests {
             manufacturer: "Realtek".to_owned(),
             ..webcam()
         };
-        assert!(Camera::detect(&[other]).is_none());
+        assert!(detect(&[other]).is_none());
     }
 
     #[test]
     fn a_machine_with_no_module_on_the_bus_has_no_camera() {
-        assert!(Camera::detect(&[reader()]).is_none());
+        assert!(detect(&[reader()]).is_none());
     }
 }

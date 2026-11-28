@@ -15,14 +15,15 @@ One meaning per word, and each word names one place in the tree.
   that fulfills it — or, where two transports can, beside the arbitration
   that picks one.
 - **Device** — a thing detection finds on the machine: the haptic touchpad,
-  a memory module, the battery. `hardware/src/device/<name>.rs`, one struct
-  each, holding its roles and the mirror for what it cannot read back. A
-  device is what is *found*; what it *offers* is said by which of the two
-  facets below it implements.
+  a memory module, the battery. `hardware/src/device/<name>.rs`, one module
+  each, a control's being a struct holding its roles and the mirror for what
+  it cannot read back. A
+  device is what is *found*; what it *offers* is which of the two facets
+  below it has.
 - **Part** — the facet "something a person bought and can replace as a
-  unit": `hardware::part::Part`, answering an `Identity`. The inventory is
-  a `Vec<Identity>`. A device that is a part and no control detects into a
-  list, memory being one per slot.
+  unit": an `Identity`. The inventory is a `Vec<Identity>`. A device that is
+  a part and no control is a module whose `detect` answers its identities
+  alone, memory being one per slot.
 - **Control** — the facet "something that can be read, and usually set": one
   trait per device in `contract` — `BatteryControl`, `TouchpadControl`,
   `TouchscreenControl`, `PowerLedControl`, `ChargingLedControl`, `PortsControl`,
@@ -135,7 +136,7 @@ included.
 | Words and presets | `modelview` | `model`, `contract` | Every word for a value, the preset tables with their rows, the names for `model`'s curated facts, where a reading's marks sit along its line, the catalog of what a part is sold as | GTK, the bus | Plain unit tests over fixture values |
 | Control traits | `contract` | serde, zvariant | One trait per device, one async fn per operation; the values they carry and the encoding those cross the bus in; `DeviceError` | How an operation is reached; the bus | Its own encodings, round-tripped |
 | Bus | `wire`, `daemon` | zbus, polkit | One proxy per interface, `Bus` implementing the traits over them, and how `DeviceError` crosses (`wire`); `Served<Device>`, authorizing every write attempt before anything else (`daemon`) | Anything that touches hardware (`wire`); which EC command a role sends (`daemon`) | Its own `wire` proxies over a socket pair, the devices on the same stubs |
-| Devices | `hardware` | `contract` | `detect()`, the control impl with its argument checks and skips, the `Part` impl, mirrors under a declared lifetime, arbitrations | The bus, polkit | The stub per role and the store in memory, in `hardware::testing` |
+| Devices | `hardware` | `contract` | `detect()`, the control impl with its argument checks and skips, the part's `Identity`, mirrors under a declared lifetime, arbitrations | The bus, polkit | The stub per role and the store in memory, in `hardware::testing` |
 | Roles | `hardware` | — | One trait per hardware need: `Charger`, `Pack`, `PowerLedEc`, `LedClass`, `SideEnables`, `HapticPad`, `TouchSwitch`, `PdPorts`, `Outputs`, `ChassisEc`, `PrivacyEc`, `ThermalEc`, `Store`, `UsbTree` | Who calls them | — |
 | Transports | `hardware` | `framework_lib`, hidapi, libc | `Ec` and its lock, the sysfs LED node, the GPIO pad, the panel and touchpad HID, the SMBIOS table, the state file, the sysfs USB tree, the net, DRM and SCSI classes | Devices, policy, the bus | The machine |
 
@@ -153,7 +154,8 @@ snapshot's movement under a refused write on the app's.
   device's own key and the lifetime of whatever holds the value; the
   `Wanted` beside it for what firmware moves back, recorded by the setter
   and written back by its `Restorable` impl;
-  `impl <Name>Control` with the argument checks inside it; `impl Part`. The
+  `impl <Name>Control` with the argument checks inside it; its `Identity`
+  where it is a part. The
   device holds its transport as a `dyn` role, and `Mirror`s whose store is a
   `dyn` role beneath them — so it is constructible without hardware — and
   nothing of the
@@ -235,9 +237,8 @@ one loop that does not need to — every device with a wanted value writes it
 back the same way — and `hardware::restore::Restorable` is its trait,
 implemented by those devices alone.
 
-A **part** is asked what it is through one common trait,
-`hardware::part::Part`, answering an `Identity` — kind, vendor, the name a
-registry gives that vendor, model, part
+A **part** is what it is through one common type, an `Identity` — kind,
+vendor, the name a registry gives that vendor, model, part
 number, serial, the identifier it announces itself by, prefixed with its space
 (`hid:093a:1343`, `dmi-slot:LPCAMM2_0`, `dmi-board:FRANMJCP07`), every
 firmware it would report, and whatever else it announced as typed details
@@ -250,9 +251,11 @@ every detail, label and value alike, and every firmware's name, so `hardware` se
 rather than sentences, and the debug report's listing, spelled by the same
 module, names every detail and firmware as the window does, its own field
 keys aside. Detection sees the identity
-anyway, so a device keeps it rather than reducing it to a bool, and a device
-that is a part and nothing else — the mainboard, a memory module — is a
-device all the same.
+anyway, so a device keeps it rather than reducing it to a bool. A device
+that is a part and nothing else — the mainboard, a memory module — has
+nothing to hold beyond that identity, so its module answers the `Identity`
+itself rather than a struct wrapping one; a control that is also a part,
+the battery or the touchpad, keeps its identity beside its roles.
 
 The two facets are not one list. A memory module or an expansion card is a
 part with no control; the power button LED is a control that is no part, and
@@ -291,9 +294,9 @@ cell in `docs/comparison.md`. What another device shares is a line in a struct o
 `Devices`, `Proxies` and `Controls` fields, the window's `gate`, `watch`,
 `load_values` and `connect_handlers` arms, the daemon's `each_restorable` line
 for a device with a wanted value — never a body. Adding a part with
-no control is one device module
-implementing `Part`, and its line where `device::detect()` collects the
-inventory.
+no control is one device module whose
+`detect` answers its `Identity`, and its line where `device::detect()`
+collects the inventory.
 
 ## Migration
 

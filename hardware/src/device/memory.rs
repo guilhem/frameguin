@@ -1,9 +1,8 @@
 //! The memory modules, as the firmware's SMBIOS table describes them: a
-//! device that is a part and no control, read for the bill of materials
-//! alone.
+//! part and no control, read for the bill of materials alone.
 
 use crate::dmi::{self, Structure};
-use crate::part::{Detail, Identity, Part, PartKind};
+use crate::part::{Detail, Identity, PartKind};
 
 /// SMBIOS type 17, "Memory Device".
 const MEMORY_DEVICE: u8 = 17;
@@ -36,45 +35,30 @@ const EXTENDED_SIZE_MASK: u32 = 0x7fff_ffff;
 const KILOBYTE: u64 = 1 << 10;
 const MEGABYTE: u64 = 1 << 20;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Module {
-    identity: Identity,
+/// Every fitted module, in slot order. Empty slots are listed by the
+/// table too, with no size, and are left out here: a slot is a fact
+/// about the board, not a part.
+pub(crate) fn detect() -> Vec<Identity> {
+    dmi::entries(MEMORY_DEVICE)
+        .iter()
+        .filter_map(parse)
+        .collect()
 }
 
-impl Part for Module {
-    fn identity(&self) -> &Identity {
-        &self.identity
-    }
-}
-
-impl Module {
-    /// Every fitted module, in slot order. Empty slots are listed by the
-    /// table too, with no size, and are left out here: a slot is a fact
-    /// about the board, not a part.
-    pub(crate) fn detect() -> Vec<Self> {
-        dmi::entries(MEMORY_DEVICE)
-            .iter()
-            .filter_map(Self::parse)
-            .collect()
-    }
-
-    /// None for a structure with no fitted module in it.
-    fn parse(entry: &Structure) -> Option<Self> {
-        let capacity = size(entry)?;
-        Some(Self {
-            identity: Identity {
-                kind: PartKind::Memory,
-                vendor: entry.string(MANUFACTURER).unwrap_or_default().to_owned(),
-                vendor_name: String::new(),
-                model: entry.string(PART_NUMBER).unwrap_or_default().to_owned(),
-                part_number: String::new(),
-                serial: entry.string(SERIAL).unwrap_or_default().to_owned(),
-                id: format!("dmi-slot:{}", entry.string(LOCATOR).unwrap_or_default()),
-                firmware: Vec::new(),
-                details: details(entry, capacity),
-            },
-        })
-    }
+/// None for a structure with no fitted module in it.
+fn parse(entry: &Structure) -> Option<Identity> {
+    let capacity = size(entry)?;
+    Some(Identity {
+        kind: PartKind::Memory,
+        vendor: entry.string(MANUFACTURER).unwrap_or_default().to_owned(),
+        vendor_name: String::new(),
+        model: entry.string(PART_NUMBER).unwrap_or_default().to_owned(),
+        part_number: String::new(),
+        serial: entry.string(SERIAL).unwrap_or_default().to_owned(),
+        id: format!("dmi-slot:{}", entry.string(LOCATOR).unwrap_or_default()),
+        firmware: Vec::new(),
+        details: details(entry, capacity),
+    })
 }
 
 /// Two rows of the same number are no more use than one.
@@ -209,9 +193,9 @@ fn size(entry: &Structure) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::Module;
+    use super::parse;
     use crate::dmi::Structure;
-    use crate::part::{Detail, Part, PartKind};
+    use crate::part::{Detail, PartKind};
 
     const FORMATTED_LENGTH: u8 = 0x64;
 
@@ -257,13 +241,13 @@ mod tests {
 
     fn details(raw: &[u8]) -> Vec<Detail> {
         let entry = Structure::parse(raw).unwrap();
-        Module::parse(&entry).unwrap().identity().details.clone()
+        parse(&entry).unwrap().details
     }
 
     #[test]
     fn a_fitted_module_is_read_off_the_table() {
         let entry = Structure::parse(&fitted()).unwrap();
-        let identity = Module::parse(&entry).unwrap().identity().clone();
+        let identity = parse(&entry).unwrap();
         assert_eq!(identity.kind, PartKind::Memory);
         assert_eq!(identity.vendor, "Micron Technology");
         assert_eq!(identity.model, "MTD16C20325N4FN023F1 YF");
@@ -334,7 +318,7 @@ mod tests {
     fn an_empty_slot_is_not_a_module() {
         for (size, extended) in [(0, 0), (0xffff, 0), (0x7fff, 0)] {
             let entry = Structure::parse(&entry(size, extended, &STRINGS)).unwrap();
-            assert!(Module::parse(&entry).is_none());
+            assert!(parse(&entry).is_none());
         }
     }
 }

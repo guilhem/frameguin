@@ -147,10 +147,6 @@ pub fn sbs(
     }
 }
 
-pub trait Part {
-    fn identity(&self) -> &Identity;
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Detail, PartKind, of_usb, sbs};
