@@ -8,37 +8,24 @@
 //! What a device needs of it is [`LedClass`]; [`Sysfs`] is the class
 //! itself.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use frameguin_contract::{DeviceError, DeviceResult};
 
-/// The kernel's account of one LED and the two writes that move it, each
-/// addressed by the node the account named.
+/// The kernel's account of one LED and the two writes that move it.
 pub trait LedClass: Send + Sync {
-    /// The node for the LED this could take and give back, whatever state it
-    /// is in now.
-    fn controllable(&self) -> Option<PathBuf>;
-    /// That same node, but only while the kernel is holding the LED dark in
-    /// the exact arrangement [`LedClass::darken`] leaves.
-    fn held_dark(&self) -> Option<PathBuf>;
-    /// Takes the LED off the EC's policy and darkens it.
-    fn darken(&self, dir: &Path) -> DeviceResult<()>;
-    /// Gives the LED back to the EC.
-    fn release(&self, dir: &Path) -> DeviceResult<()>;
-
-    /// Refused where the kernel has no node to hold the LED with.
-    fn hold_dark(&self) -> DeviceResult<()> {
-        let dir = self.controllable().ok_or_else(|| {
-            DeviceError::NotSupported("the kernel has no node to hold this LED with".into())
-        })?;
-        self.darken(&dir)
-    }
-
-    /// Releases only an LED held dark: one parked lit on another trigger is
-    /// somebody else's.
-    fn release_held(&self) -> DeviceResult<()> {
-        self.held_dark().map_or(Ok(()), |dir| self.release(&dir))
-    }
+    /// Whether the kernel has a node for this LED that can be taken and given
+    /// back, whatever state it is in now.
+    fn controllable(&self) -> bool;
+    /// Whether the kernel is holding the LED dark in the exact arrangement
+    /// [`LedClass::darken`] leaves.
+    fn held_dark(&self) -> bool;
+    /// Takes the LED off the EC's policy and darkens it; refused where the
+    /// kernel has no node to hold the LED with.
+    fn darken(&self) -> DeviceResult<()>;
+    /// Gives an LED held dark back to the EC; leaves one parked lit on another
+    /// trigger alone.
+    fn release(&self) -> DeviceResult<()>;
 }
 
 /// One of the EC's LEDs under `/sys/class/leds`, None where the kernel has
@@ -83,8 +70,8 @@ impl Sysfs {
 }
 
 impl LedClass for Sysfs {
-    fn controllable(&self) -> Option<PathBuf> {
-        self.dir.clone()
+    fn controllable(&self) -> bool {
+        self.dir.is_some()
     }
 
     /// A LED parked on some third trigger is somebody else's and not ours to
@@ -95,13 +82,16 @@ impl LedClass for Sysfs {
     /// command answers only with which colors exist. So a write that goes
     /// straight to the EC (`ectool led`) passes unseen, while a host reboot
     /// re-probes the driver and re-attaches the trigger, which reads as on.
-    fn held_dark(&self) -> Option<PathBuf> {
-        let dir = self.dir.clone()?;
-        let listed = std::fs::read_to_string(dir.join("trigger")).ok()?;
-        let held_dark = active_in(&listed) == Some(NO_TRIGGER)
+    fn held_dark(&self) -> bool {
+        let Some(dir) = &self.dir else {
+            return false;
+        };
+        let Ok(listed) = std::fs::read_to_string(dir.join("trigger")) else {
+            return false;
+        };
+        active_in(&listed) == Some(NO_TRIGGER)
             && std::fs::read_to_string(dir.join("brightness"))
-                .is_ok_and(|value| value.trim() == "0");
-        held_dark.then_some(dir)
+                .is_ok_and(|value| value.trim() == "0")
     }
 
     /// Through the kernel rather than by sending `EC_CMD_LED_CONTROL` to the
@@ -113,14 +103,22 @@ impl LedClass for Sysfs {
     /// same argument a level down — the trigger has no deactivate handler and
     /// never re-asserts, so a write underneath one leaves the file naming a
     /// policy no longer in force.
-    fn darken(&self, dir: &Path) -> DeviceResult<()> {
+    fn darken(&self) -> DeviceResult<()> {
+        let dir = self.dir.as_deref().ok_or_else(|| {
+            DeviceError::NotSupported("the kernel has no node to hold this LED with".into())
+        })?;
         std::fs::write(dir.join("trigger"), NO_TRIGGER)?;
         std::fs::write(dir.join("brightness"), "0")?;
         Ok(())
     }
 
-    fn release(&self, dir: &Path) -> DeviceResult<()> {
-        std::fs::write(dir.join("trigger"), AUTO_TRIGGER)?;
+    fn release(&self) -> DeviceResult<()> {
+        if !self.held_dark() {
+            return Ok(());
+        }
+        if let Some(dir) = &self.dir {
+            std::fs::write(dir.join("trigger"), AUTO_TRIGGER)?;
+        }
         Ok(())
     }
 }

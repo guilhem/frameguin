@@ -121,6 +121,7 @@ fn build(
             guard: Guard::default(),
             dangerous,
             toasts: shell.toasts.downgrade(),
+            feed: Rc::downgrade(&feed),
         });
         fill(&sidebar, &daemon, &feed, &shell, &writes).await;
         sidebar.pages.set_opacity(1.0);
@@ -207,6 +208,9 @@ struct Writes {
     dangerous: Rc<Dangerous>,
     /// Weak: an ancestor of every control whose handler holds this.
     toasts: glib::WeakRef<adw::ToastOverlay>,
+    /// Weak: closures on page controls hold `Writes` while the feed owns those
+    /// views' subscriptions.
+    feed: std::rc::Weak<Feed>,
 }
 
 impl Writes {
@@ -215,28 +219,31 @@ impl Writes {
             toasts.add_toast(failure::toast(attempt, error));
         }
     }
-}
 
-/// Every write to something a page shows is followed by a reading, the
-/// widget having moved before the hardware took anything; a failed reading
-/// is the next tick's to report. A write that went through is read again
-/// `settled` later, where what it started is not readable at once.
-async fn written<Fut: Future<Output = DeviceResult<()>>>(
-    feed: &Feed,
-    widget: &impl IsA<gtk::Widget>,
-    settled: Option<Duration>,
-    write: impl FnOnce() -> Fut,
-) -> DeviceResult<()> {
-    let written = {
-        let _writing = feed.writing();
-        write().await
-    };
-    let _ = feed.fill(widget).await;
-    if let (Ok(()), Some(settled)) = (&written, settled) {
-        glib::timeout_future(settled).await;
+    /// Every write to something a page shows is followed by a reading, the
+    /// widget having moved before the hardware took anything; a failed reading
+    /// is the next tick's to report. A write that went through is read again
+    /// `settled` later, where what it started is not readable at once.
+    async fn written<Fut: Future<Output = DeviceResult<()>>>(
+        &self,
+        widget: &impl IsA<gtk::Widget>,
+        settled: Option<Duration>,
+        write: impl FnOnce() -> Fut,
+    ) -> DeviceResult<()> {
+        let Some(feed) = self.feed.upgrade() else {
+            return Ok(());
+        };
+        let written = {
+            let _writing = feed.writing();
+            write().await
+        };
         let _ = feed.fill(widget).await;
+        if let (Ok(()), Some(settled)) = (&written, settled) {
+            glib::timeout_future(settled).await;
+            let _ = feed.fill(widget).await;
+        }
+        written
     }
-    written
 }
 
 struct SidebarRow {

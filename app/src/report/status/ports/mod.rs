@@ -16,7 +16,7 @@
 mod picker;
 
 use std::cell::{Cell, RefCell};
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
@@ -39,7 +39,7 @@ use gtk4::glib;
 
 use self::picker::Picker;
 use super::track::{TrackRow, TrackView};
-use super::{Answer, Sidebar, Target, Writes, written};
+use super::{Answer, Sidebar, Target, Writes};
 use crate::dangerous::{Dangerous, LOCKED};
 use crate::reading::{Feed, show_while_mapped};
 use crate::report::value_row;
@@ -96,9 +96,35 @@ struct PortDetails {
 
 struct Drawn {
     groups: Vec<adw::PreferencesGroup>,
-    /// In the order `layout` lists them.
+    /// In the order `shape` lists them.
     rows: Vec<DrawnRow>,
-    layout: Vec<Group>,
+    shape: Vec<GroupShape>,
+}
+
+struct GroupShape {
+    title: String,
+    rows: Vec<(&'static str, bool)>,
+}
+
+impl GroupShape {
+    fn of(group: &Group) -> Self {
+        Self {
+            title: group.title.clone(),
+            rows: group
+                .rows
+                .iter()
+                .map(|(title, value)| (*title, value.tracked()))
+                .collect(),
+        }
+    }
+
+    fn matches(&self, group: &Group) -> bool {
+        self.title == group.title
+            && self.rows.iter().copied().eq(group
+                .rows
+                .iter()
+                .map(|(title, value)| (*title, value.tracked())))
+    }
 }
 
 struct DrawnRow {
@@ -106,6 +132,7 @@ struct DrawnRow {
     value: gtk::Label,
     /// Hidden while the row's value carries no warning.
     warning: gtk::Image,
+    warning_shown: Cell<Option<&'static str>>,
 }
 
 /// The widget that shows a row's [`Beneath`].
@@ -121,7 +148,6 @@ struct Group {
     rows: Vec<(&'static str, Value)>,
 }
 
-#[derive(Default)]
 struct Value {
     text: String,
     /// What the warning icon says, and None where it is hidden.
@@ -131,17 +157,10 @@ struct Value {
 
 /// What sits under a row's title and value. A row with a track is a widget of
 /// another kind, holding the track whether or not this reading draws one.
-#[derive(PartialEq)]
 enum Beneath {
     /// Hidden where empty.
     Subtitle(String),
     Track(Option<Track>),
-}
-
-impl Default for Beneath {
-    fn default() -> Self {
-        Self::Subtitle(String::new())
-    }
 }
 
 impl Value {
@@ -172,8 +191,8 @@ impl Group {
             title,
             Value {
                 text: text.into(),
+                warning: None,
                 beneath: Beneath::Subtitle(subtitle.into().unwrap_or_default().to_owned()),
-                ..Value::default()
             },
         );
     }
@@ -181,25 +200,16 @@ impl Group {
     fn push(&mut self, title: &'static str, value: Value) {
         self.rows.push((title, value));
     }
-
-    fn values(&self) -> impl Iterator<Item = &Value> {
-        self.rows.iter().map(|(_, value)| value)
-    }
-
-    fn same_shape(&self, other: &Self) -> bool {
-        let shape = |(title, value): &(&'static str, Value)| (*title, value.tracked());
-        self.title == other.title && self.rows.iter().map(shape).eq(other.rows.iter().map(shape))
-    }
 }
 
 /// Whether `fresh` keeps every group and row title of `drawn`, and which
 /// rows have a track, its values aside.
-fn same_layout(drawn: &[Group], fresh: &[Group]) -> bool {
+fn same_layout(drawn: &[GroupShape], fresh: &[Group]) -> bool {
     drawn.len() == fresh.len()
         && drawn
             .iter()
             .zip(fresh)
-            .all(|(drawn, fresh)| drawn.same_shape(fresh))
+            .all(|(drawn, fresh)| drawn.matches(fresh))
 }
 
 /// The row arrives with the first reading that carries a port.
@@ -211,14 +221,8 @@ pub(super) fn add(
     writes: &Rc<Writes>,
 ) {
     let placement = control.placement();
-    let summary = Request {
-        ports: true,
-        ..Request::default()
-    };
-    let page = Request {
-        usb: usb && placement.wired(),
-        ..summary
-    };
+    let summary = Request::PORTS;
+    let page = summary.with(Request::USB.when(usb && placement.wired()));
     let section = Rc::new(Section {
         heading: sidebar.section("USB-C Ports"),
         shown: RefCell::default(),
@@ -235,11 +239,9 @@ pub(super) fn add(
     });
 
     let showing = sidebar.clone();
-    // Weak: this closure is the feed's own subscription.
-    let asking = Rc::downgrade(feed);
     sidebar.follow(feed, summary, move |reading| {
         if let Some(ports) = &reading.ports {
-            section.show(&showing, &asking, page, ports);
+            section.show(&showing, page, ports);
         }
     });
 }
@@ -247,7 +249,7 @@ pub(super) fn add(
 impl Section {
     /// The page is rebuilt only where the set of ports changed, which on a
     /// board's fixed ports is the first reading alone.
-    fn show(&self, sidebar: &Sidebar, feed: &Weak<Feed>, request: Request, ports: &[PortState]) {
+    fn show(&self, sidebar: &Sidebar, request: Request, ports: &[PortState]) {
         let placement = self.control.placement();
         let powering = powering(ports).map(|(index, _)| index);
         let mut indices: Vec<u8> = ports.iter().map(|state| state.index).collect();
@@ -266,7 +268,7 @@ impl Section {
                 .filter(|index| indices.contains(index))
                 .or_else(|| preferred(powering, &indices));
             *self.shown.borrow_mut() =
-                picked.map(|picked| self.build(sidebar, feed, request, indices, picked));
+                picked.map(|picked| self.build(sidebar, request, indices, picked));
         }
         if let Some(shown) = &*self.shown.borrow() {
             shown.powering.set(powering);
@@ -279,14 +281,7 @@ impl Section {
         }
     }
 
-    fn build(
-        &self,
-        sidebar: &Sidebar,
-        feed: &Weak<Feed>,
-        request: Request,
-        indices: Vec<u8>,
-        initial: u8,
-    ) -> Shown {
+    fn build(&self, sidebar: &Sidebar, request: Request, indices: Vec<u8>, initial: u8) -> Shown {
         let placement = self.control.placement();
         let widget = adw::PreferencesPage::new();
         let picker = Picker::new(placement, &indices);
@@ -297,7 +292,7 @@ impl Section {
             .map(|&index| PortDetails {
                 index,
                 placement,
-                switch: switchable.contains(index).then(|| self.switch(index, feed)),
+                switch: switchable.contains(index).then(|| self.switch(index)),
                 guard: self.writes.guard.clone(),
                 dangerous: self.writes.dangerous.clone(),
                 masked: Cell::default(),
@@ -311,9 +306,9 @@ impl Section {
             details,
         });
         let row = sidebar.add(self.heading, PORTS, &widget);
-        if let Some(feed) = &feed.upgrade() {
+        if let Some(feed) = self.writes.feed.upgrade() {
             let showing = page.clone();
-            show_while_mapped(feed, &widget, request, move |reading| {
+            show_while_mapped(&feed, &widget, request, move |reading| {
                 if let Some((ports, devices)) = read(reading) {
                     showing.show(ports, devices);
                 }
@@ -339,22 +334,22 @@ impl Section {
     /// not in is one someone plugs into or leaves alone on its word. Every
     /// write is followed by a reading, since the lock moves with the port
     /// switched.
-    fn switch(&self, index: u8, feed: &Weak<Feed>) -> gtk::Switch {
+    fn switch(&self, index: u8) -> gtk::Switch {
         let switch = gtk::Switch::builder()
             .valign(gtk::Align::Center)
             .sensitive(false)
             .build();
         switch.update_property(&[gtk::accessible::Property::Label("Enabled")]);
-        let (switched, feed) = (switch.downgrade(), feed.clone());
+        let switched = switch.downgrade();
         connect_switch(
             &self.writes.guard,
             &self.writes,
             &self.control,
             &switch,
             move |writes, control, enabled| {
-                let (switched, feed) = (switched.clone(), feed.clone());
+                let switched = switched.clone();
                 async move {
-                    let (Some(switch), Some(feed)) = (switched.upgrade(), feed.upgrade()) else {
+                    let Some(switch) = switched.upgrade() else {
                         return;
                     };
                     if !enabled && !writes.dangerous.allowed() {
@@ -363,9 +358,8 @@ impl Section {
                         return;
                     }
                     let detected = enabled.then_some(PARTNER_DETECTED);
-                    let written = written(&feed, &switch, detected, || {
-                        control.set_enabled(index, enabled)
-                    });
+                    let written =
+                        writes.written(&switch, detected, || control.set_enabled(index, enabled));
                     if let Err(e) = written.await {
                         writes.toast_error("Switching a USB-C port", e);
                         writes.guard.sync(|| switch.set_active(!enabled));
@@ -428,14 +422,14 @@ impl PortDetails {
         };
         let layout = layout(self.placement, state, devices);
         if let Some(drawn) = self.drawn.borrow_mut().as_mut()
-            && same_layout(&drawn.layout, &layout)
+            && same_layout(&drawn.shape, &layout)
         {
-            let old = drawn.layout.iter().flat_map(Group::values);
-            let fresh = layout.iter().flat_map(Group::values);
-            for ((row, old), new) in drawn.rows.iter().zip(old).zip(fresh) {
-                row.show(old, new);
+            let values = layout
+                .into_iter()
+                .flat_map(|group| group.rows.into_iter().map(|(_, value)| value));
+            for (row, value) in drawn.rows.iter().zip(values) {
+                row.show(value);
             }
-            drawn.layout = layout;
             self.show_mask(state, &drawn.groups);
             return;
         }
@@ -447,13 +441,14 @@ impl PortDetails {
                 page.remove(&group);
             }
         }
+        let shape = layout.iter().map(GroupShape::of).collect();
         let mut groups = Vec::new();
         let mut rows = Vec::new();
-        for laid in &layout {
+        for laid in layout {
             let group = adw::PreferencesGroup::builder().title(&laid.title).build();
-            for (title, value) in &laid.rows {
+            for (title, value) in laid.rows {
                 let row = DrawnRow::new(&group, title, value.tracked());
-                row.show(&Value::default(), value);
+                row.show(value);
                 rows.push(row);
             }
             page.add(&group);
@@ -467,7 +462,7 @@ impl PortDetails {
         *self.drawn.borrow_mut() = Some(Drawn {
             groups,
             rows,
-            layout,
+            shape,
         });
     }
 
@@ -515,24 +510,18 @@ impl DrawnRow {
             line,
             value,
             warning,
+            warning_shown: Cell::new(None),
         }
     }
 
-    fn show(&self, old: &Value, new: &Value) {
-        if old.text != new.text {
-            self.value.set_label(&new.text);
+    fn show(&self, value: Value) {
+        self.value.set_label(&value.text);
+        if self.warning_shown.replace(value.warning) != value.warning {
+            self.show_warning(value.warning);
         }
-        if old.warning != new.warning {
-            self.show_warning(new.warning);
-        }
-        // Spares the clone of a track that `TrackView::show` would only
-        // compare and drop.
-        if old.beneath == new.beneath {
-            return;
-        }
-        match (&self.line, &new.beneath) {
-            (Line::Plain(row), Beneath::Subtitle(subtitle)) => row.set_subtitle(subtitle),
-            (Line::Tracked(view), Beneath::Track(track)) => view.show(track.clone()),
+        match (&self.line, value.beneath) {
+            (Line::Plain(row), Beneath::Subtitle(subtitle)) => row.set_subtitle(&subtitle),
+            (Line::Tracked(view), Beneath::Track(track)) => view.show(track),
             (Line::Plain(_), Beneath::Track(_)) | (Line::Tracked(_), Beneath::Subtitle(_)) => {
                 unreachable!("a row is built for its layout's kind, which same_layout keeps")
             }
@@ -757,44 +746,48 @@ mod tests {
         }
     }
 
+    fn shape(groups: &[Group]) -> Vec<super::GroupShape> {
+        groups.iter().map(super::GroupShape::of).collect()
+    }
+
     #[test]
     fn a_layout_keeping_every_title_is_the_same_whatever_its_values() {
-        let drawn = [group("Port 1", &[("Contract", "100 W · 20 V")])];
+        let drawn = shape(&[group("Port 1", &[("Contract", "100 W · 20 V")])]);
         let fresh = [group("Port 1", &[("Contract", "60 W · 20 V")])];
         assert!(same_layout(&drawn, &fresh));
     }
 
     #[test]
     fn a_row_title_that_changes_makes_a_new_layout() {
-        let drawn = [group("Port 1", &[("Contract", "100 W · 20 V")])];
+        let drawn = shape(&[group("Port 1", &[("Contract", "100 W · 20 V")])]);
         let fresh = [group("Port 1", &[("Measured", "20.1 V")])];
         assert!(!same_layout(&drawn, &fresh));
     }
 
     #[test]
     fn a_group_title_that_changes_makes_a_new_layout() {
-        let drawn = [group("Port 1", &[("Contract", "100 W · 20 V")])];
+        let drawn = shape(&[group("Port 1", &[("Contract", "100 W · 20 V")])]);
         let fresh = [group("Port 2", &[("Contract", "100 W · 20 V")])];
         assert!(!same_layout(&drawn, &fresh));
     }
 
     #[test]
     fn rows_split_differently_between_groups_make_a_new_layout() {
-        let drawn = [group("A", &[("One", "1"), ("Two", "2")]), group("B", &[])];
+        let drawn = shape(&[group("A", &[("One", "1"), ("Two", "2")]), group("B", &[])]);
         let fresh = [group("A", &[("One", "1")]), group("B", &[("Two", "2")])];
         assert!(!same_layout(&drawn, &fresh));
     }
 
     #[test]
     fn a_row_gaining_a_track_makes_a_new_layout() {
-        let drawn = [group("Port 1", &[("Measured", "19.9 V")])];
+        let drawn = shape(&[group("Port 1", &[("Measured", "19.9 V")])]);
         let mut fresh = Group::new("Port 1");
         fresh.push(
             "Measured",
             Value {
                 text: "19.9 V".to_owned(),
+                warning: None,
                 beneath: Beneath::Track(None),
-                ..Value::default()
             },
         );
         assert!(!same_layout(&drawn, &[fresh]));
@@ -808,8 +801,8 @@ mod tests {
                 "Measured",
                 Value {
                     text: "19.9 V".to_owned(),
+                    warning: None,
                     beneath: Beneath::Track(track),
-                    ..Value::default()
                 },
             );
             group
@@ -821,12 +814,15 @@ mod tests {
             ticks: Vec::new(),
             description: String::new(),
         };
-        assert!(same_layout(&[tracked(None)], &[tracked(Some(track))]));
+        assert!(same_layout(
+            &shape(&[tracked(None)]),
+            &[tracked(Some(track))]
+        ));
     }
 
     #[test]
     fn a_group_added_makes_a_new_layout() {
-        let drawn = [group("A", &[("One", "1")])];
+        let drawn = shape(&[group("A", &[("One", "1")])]);
         let fresh = [group("A", &[("One", "1")]), group("B", &[("Two", "2")])];
         assert!(!same_layout(&drawn, &fresh));
     }

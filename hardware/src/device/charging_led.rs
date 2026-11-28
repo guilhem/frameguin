@@ -30,7 +30,9 @@ impl ChargingLed {
     /// None where the kernel has no node it could both darken and hand back.
     /// The sides are probed by their getter's own read.
     pub fn new(leds: Box<dyn LedClass>, ec: Arc<dyn SideEnables>) -> Option<Self> {
-        leds.controllable()?;
+        if !leds.controllable() {
+            return None;
+        }
         let mut features = Vec::new();
         if ec.side_enables().is_ok() {
             features.push(ChargingLedFeature::Side);
@@ -45,7 +47,7 @@ impl ChargingLed {
 
 impl ChargingLedControl for ChargingLed {
     async fn enabled(&self) -> DeviceResult<bool> {
-        Ok(self.leds.held_dark().is_none())
+        Ok(!self.leds.held_dark())
     }
 
     /// Returns once the EC's policy has had a tick to drive the LED it was
@@ -55,9 +57,9 @@ impl ChargingLedControl for ChargingLed {
             return Ok(());
         }
         if !enabled {
-            return self.leds.hold_dark();
+            return self.leds.darken();
         }
-        self.leds.release_held()?;
+        self.leds.release()?;
         Timer::after(POLICY_TICK).await;
         Ok(())
     }
@@ -68,7 +70,7 @@ impl ChargingLedControl for ChargingLed {
 
     /// The EC raises both enables whenever its policy is not driving the LED.
     async fn side(&self) -> DeviceResult<ChargingLedSide> {
-        if self.leds.held_dark().is_some() {
+        if self.leds.held_dark() {
             return Ok(ChargingLedSide::Neither);
         }
         Ok(match self.sides.side_enables()? {
@@ -111,7 +113,7 @@ mod tests {
     #[test]
     fn a_kernel_without_a_node_has_no_charging_led() {
         let leds = Leds {
-            node: None,
+            controllable: false,
             ..Leds::default()
         };
         assert!(ChargingLed::new(Box::new(leds), Arc::new(Sides::default())).is_none());

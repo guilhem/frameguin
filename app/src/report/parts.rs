@@ -7,7 +7,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use frameguin_contract::{DeviceResult, Identity, Platform};
 use frameguin_modelview::part::{
-    Catalog, catalog, detail_rows, firmware_rows, generation, inventory, maker, name, part_number,
+    Catalog, catalog, detail_rows, firmware_rows, inventory, maker, name, part_number,
 };
 use frameguin_wire::from_bus_error;
 use gtk4 as gtk;
@@ -180,7 +180,11 @@ fn details(part: &Identity, sold: Option<Catalog>) -> adw::PreferencesPage {
     for (title, text) in detail_rows(details) {
         optional_value(&group, title, &text);
     }
-    optional_value(&group, "Generation", generation(part, sold));
+    optional_value(
+        &group,
+        "Generation",
+        sold.and_then(|sold| sold.generation).unwrap_or_default(),
+    );
     optional_value(&group, "Serial number", serial);
     page.add(&group);
     let rows: Vec<_> = firmware.iter().flat_map(firmware_rows).collect();

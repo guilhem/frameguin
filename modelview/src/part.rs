@@ -91,6 +91,10 @@ pub struct Catalog {
     /// None where no live page names this part: the name is still what a
     /// reader wants and a page about another part is not.
     pub url: Option<&'static str>,
+    /// Which build of one product a part is, in the listing's own words, where
+    /// the listing sells the builds under a single name and the identifier
+    /// tells them apart.
+    pub generation: Option<&'static str>,
 }
 
 /// A part is keyed by the words it announces for itself where those are
@@ -283,11 +287,23 @@ pub fn catalog(part: &Identity, parts: &[Identity], platform: Platform) -> Optio
             "Laptop 12 Display Kit",
             Some("https://frame.work/products/laptop12-display-kit"),
         )),
-        // Both revisions are the one listing.
-        (PartKind::Display, "edid:BOE:0bc9" | "edid:BOE:0d79") => Some(listed(
-            "Laptop 16 Display Kit",
-            Some("https://frame.work/products/16-display-kit"),
-        )),
+        // Both revisions are the one listing; Framework sells the later
+        // firmware as the 2nd Gen (adding G-Sync, which is the adaptive-sync
+        // data block one of the two panels carries and the other does not).
+        (PartKind::Display, "edid:BOE:0bc9") => Some(Catalog {
+            generation: Some("1st Gen"),
+            ..listed(
+                "Laptop 16 Display Kit",
+                Some("https://frame.work/products/16-display-kit"),
+            )
+        }),
+        (PartKind::Display, "edid:BOE:0d79") => Some(Catalog {
+            generation: Some("2nd Gen"),
+            ..listed(
+                "Laptop 16 Display Kit",
+                Some("https://frame.work/products/16-display-kit"),
+            )
+        }),
         // Memory is deliberately absent: the listing's capacity variants
         // carry codes nothing on a module maps to, so a listing names a
         // module no better than it links one.
@@ -300,6 +316,7 @@ const fn listed(model: &'static str, url: Option<&'static str>) -> Catalog {
         model,
         variant: None,
         url,
+        generation: None,
     }
 }
 
@@ -308,25 +325,7 @@ const fn varied(model: &'static str, variant: &'static str, url: Option<&'static
         model,
         variant: Some(variant),
         url,
-    }
-}
-
-/// Which build of one product a part is, in the listing's own words, where
-/// the listing sells the builds under a single name and the identifier tells
-/// them apart. Empty where a listing sells one build and where no listing
-/// names the part at all.
-#[must_use]
-pub fn generation(part: &Identity, sold: Option<Catalog>) -> &'static str {
-    if sold.is_none() {
-        return "";
-    }
-    match key(part) {
-        // Framework sells the later firmware as the 2nd Gen and says what
-        // it adds is G-Sync, which is the adaptive-sync data block one of
-        // the two panels carries and the other does not.
-        (PartKind::Display, "edid:BOE:0bc9") => "1st Gen",
-        (PartKind::Display, "edid:BOE:0d79") => "2nd Gen",
-        _ => "",
+        generation: None,
     }
 }
 
@@ -671,8 +670,8 @@ mod tests {
     };
 
     use super::{
-        aspect, catalog, detail_row, detail_rows, firmware_name, firmware_rows, generation,
-        inventory, listing, mainboard_name, maker, name, ordered, part_number,
+        aspect, catalog, detail_row, detail_rows, firmware_name, firmware_rows, inventory, listing,
+        mainboard_name, maker, name, ordered, part_number,
     };
 
     /// The machine the part fixtures are read from.
@@ -782,24 +781,19 @@ mod tests {
         let first = catalog(&part(PartKind::Display, "edid:BOE:0bc9"), &[], here()).unwrap();
         let second = catalog(&part(PartKind::Display, "edid:BOE:0d79"), &[], here()).unwrap();
         assert_eq!(first.model, "Laptop 16 Display Kit");
-        assert_eq!(first, second);
+        assert_eq!(first.model, second.model);
+        assert_eq!(first.url, second.url);
     }
 
     #[test]
     fn a_revision_the_listing_does_not_name_is_a_generation_of_its_own() {
         let named = |id| {
             let panel = part(PartKind::Display, id);
-            generation(&panel, catalog(&panel, &[], here()))
+            catalog(&panel, &[], here()).and_then(|sold| sold.generation)
         };
-        assert_eq!(named("edid:BOE:0bc9"), "1st Gen");
-        assert_eq!(named("edid:BOE:0d79"), "2nd Gen");
-        assert_eq!(named("edid:BOE:0d56"), "");
-    }
-
-    #[test]
-    fn a_part_no_listing_names_has_no_generation_of_one() {
-        let panel = part(PartKind::Display, "edid:BOE:0bc9");
-        assert_eq!(generation(&panel, None), "");
+        assert_eq!(named("edid:BOE:0bc9"), Some("1st Gen"));
+        assert_eq!(named("edid:BOE:0d79"), Some("2nd Gen"));
+        assert_eq!(named("edid:BOE:0d56"), None);
     }
 
     #[test]
@@ -944,7 +938,8 @@ mod tests {
                 super::Catalog {
                     model,
                     variant: Some(variant),
-                    url
+                    url,
+                    generation: None,
                 },
                 "{platform:?}"
             );

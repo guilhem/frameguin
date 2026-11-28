@@ -30,11 +30,7 @@ pub(super) fn add(sidebar: &Rc<Sidebar>, section: Section, feed: &Rc<Feed>) {
     page.add(&steps);
     let row = sidebar.add(section, "Extender", &page);
 
-    let request = Request {
-        extender: true,
-        ..Request::default()
-    };
-    sidebar.follow(feed, request, move |reading| {
+    sidebar.follow(feed, Request::EXTENDER, move |reading| {
         let Some(ExtenderReading {
             state: extender,
             charge_limit,

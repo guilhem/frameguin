@@ -94,7 +94,12 @@ impl Daemon {
 
 /// The name is claimed only once the objects are served, so an activating
 /// client can't call into a not-yet-registered interface.
-pub(crate) async fn serve(
+///
+/// # Errors
+///
+/// Returns an error if polkit proxy creation, object registration, or bus name
+/// acquisition fails.
+pub async fn serve(
     conn: &Connection,
     last_used: Arc<Mutex<Instant>>,
     detected: Detected,

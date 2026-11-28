@@ -15,12 +15,9 @@ pub struct ChargingLed<C> {
 
 impl<C: ChargingLedControl> ChargingLed<C> {
     pub async fn detect(control: &Rc<C>) -> Result<Option<Self>> {
-        if present(control.enabled().await)?.is_none() {
-            return Ok(None);
-        }
-        Ok(Some(Self {
+        Ok(present(control.features().await)?.map(|features| Self {
             control: control.clone(),
-            features: control.features().await?,
+            features,
         }))
     }
 

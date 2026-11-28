@@ -27,65 +27,66 @@ use crate::control::battery::ChargeSpeeds;
 /// A set rather than a flag apiece in the signatures: each extra is its own
 /// call to the daemon, over a connection whose calls block one another, so a
 /// reading asking for none of them costs none of them — and a new extra
-/// should be a field here rather than another parameter everywhere.
+/// should be a constant here rather than another parameter everywhere.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "each flag is an independent extra; `with` merges them by OR, and no combination is invalid"
-)]
-pub struct Request {
+pub struct Request(u16);
+
+impl Request {
+    pub const EMPTY: Self = Self(0);
     /// The EC's battery block.
-    pub battery: bool,
+    pub const BATTERY: Self = Self(1 << 0);
     /// A transfer per cell plus two, each an EC host command carrying an
     /// `SMBus` pair to a gauge the EC is itself polling.
-    pub condition: bool,
+    pub const CONDITION: Self = Self(1 << 1);
     /// The USB-C ports: one call, an EC host command per port, an I2C
     /// transfer per controller for its mask, and one per enabled port on a
     /// controller read directly.
-    pub ports: bool,
+    pub const PORTS: Self = Self(1 << 2);
     /// Two host commands and no transfer past them.
-    pub chassis: bool,
+    pub const CHASSIS: Self = Self(1 << 3);
     /// One host command.
-    pub deck: bool,
+    pub const DECK: Self = Self(1 << 4);
     /// One host command, whose handler prints two lines to the EC console.
-    pub privacy_switches: bool,
+    pub const PRIVACY_SWITCHES: Self = Self(1 << 5);
     /// The extender, the window held and the charge limit that window is
     /// weighed against: three host commands. The battery block comes with it,
     /// being what says whether a charger holds the extender's reset back.
-    pub extender: bool,
+    pub const EXTENDER: Self = Self(1 << 6);
     /// The devices on the USB root ports: a walk of sysfs, no EC transfer.
-    pub usb: bool,
+    pub const USB: Self = Self(1 << 7);
     /// Two host commands.
-    pub charging_led_side: bool,
+    pub const CHARGING_LED_SIDE: Self = Self(1 << 8);
     /// Reads of the EC's memmap, no host command.
-    pub thermal: bool,
+    pub const THERMAL: Self = Self(1 << 9);
     /// A host command per sensor.
-    pub thresholds: bool,
+    pub const THRESHOLDS: Self = Self(1 << 10);
     /// A host command per fan.
-    pub fan_duty: bool,
+    pub const FAN_DUTY: Self = Self(1 << 11);
     /// One host command.
-    pub throttle: bool,
-}
+    pub const THROTTLE: Self = Self(1 << 12);
 
-impl Request {
     /// Every extra either asks for.
     #[must_use]
-    pub fn with(self, other: Self) -> Self {
-        Self {
-            battery: self.battery || other.battery,
-            condition: self.condition || other.condition,
-            ports: self.ports || other.ports,
-            chassis: self.chassis || other.chassis,
-            deck: self.deck || other.deck,
-            privacy_switches: self.privacy_switches || other.privacy_switches,
-            extender: self.extender || other.extender,
-            usb: self.usb || other.usb,
-            charging_led_side: self.charging_led_side || other.charging_led_side,
-            thermal: self.thermal || other.thermal,
-            thresholds: self.thresholds || other.thresholds,
-            fan_duty: self.fan_duty || other.fan_duty,
-            throttle: self.throttle || other.throttle,
-        }
+    pub const fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// `self` with every extra in `other` cleared.
+    #[must_use]
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+
+    /// Whether every extra in `other` is asked for by `self`.
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    /// `self` when `included` is true, empty otherwise.
+    #[must_use]
+    pub const fn when(self, included: bool) -> Self {
+        if included { self } else { Self::EMPTY }
     }
 }
 
@@ -100,8 +101,6 @@ pub struct ExtenderReading {
 /// An extra is None where nothing asked for it and where the ask failed alike.
 pub struct Reading {
     pub info: Option<BatteryInfo>,
-    /// Arrives with the block.
-    pub charge_speeds: Option<ChargeSpeeds>,
     pub condition: Option<BatteryCondition>,
     pub ports: Option<Vec<PortState>>,
     pub chassis: Option<ChassisState>,
@@ -114,6 +113,16 @@ pub struct Reading {
     pub thresholds: Option<Vec<Thresholds>>,
     pub fan_duties: Option<Vec<FanDuty>>,
     pub throttle: Option<Throttle>,
+}
+
+impl Reading {
+    /// Arrives with the battery block.
+    #[must_use]
+    pub fn charge_speeds(&self) -> Option<ChargeSpeeds> {
+        self.info
+            .as_ref()
+            .map(|info| ChargeSpeeds::new(info.design_capacity))
+    }
 }
 
 /// One extra a [`Request`] can ask for.
@@ -137,21 +146,23 @@ pub enum Extra {
 
 impl Extra {
     #[must_use]
-    pub fn requested(self, request: Request) -> bool {
+    pub const fn requested(self, request: Request) -> bool {
         match self {
-            Self::Battery => request.battery || request.extender,
-            Self::Condition => request.condition,
-            Self::Ports => request.ports,
-            Self::Chassis => request.chassis,
-            Self::Deck => request.deck,
-            Self::PrivacySwitches => request.privacy_switches,
-            Self::Extender | Self::ChargeLimit => request.extender,
-            Self::Usb => request.usb,
-            Self::ChargingLedSide => request.charging_led_side,
-            Self::Thermal => request.thermal,
-            Self::Thresholds => request.thresholds,
-            Self::FanDuty => request.fan_duty,
-            Self::Throttle => request.throttle,
+            Self::Battery => {
+                request.contains(Request::BATTERY) || request.contains(Request::EXTENDER)
+            }
+            Self::Condition => request.contains(Request::CONDITION),
+            Self::Ports => request.contains(Request::PORTS),
+            Self::Chassis => request.contains(Request::CHASSIS),
+            Self::Deck => request.contains(Request::DECK),
+            Self::PrivacySwitches => request.contains(Request::PRIVACY_SWITCHES),
+            Self::Extender | Self::ChargeLimit => request.contains(Request::EXTENDER),
+            Self::Usb => request.contains(Request::USB),
+            Self::ChargingLedSide => request.contains(Request::CHARGING_LED_SIDE),
+            Self::Thermal => request.contains(Request::THERMAL),
+            Self::Thresholds => request.contains(Request::THRESHOLDS),
+            Self::FanDuty => request.contains(Request::FAN_DUTY),
+            Self::Throttle => request.contains(Request::THROTTLE),
         }
     }
 }
@@ -199,14 +210,9 @@ impl Extras {
 async fn battery_column<C: BatteryControl>(
     extras: &mut Extras,
     controls: &Controls<C>,
-) -> (
-    Option<BatteryInfo>,
-    Option<ChargeSpeeds>,
-    Option<BatteryCondition>,
-) {
+) -> (Option<BatteryInfo>, Option<BatteryCondition>) {
     let battery = controls.battery.as_ref();
     let info = extras.read(Extra::Battery, battery.map(|b| b.read())).await;
-    let charge_speeds = info.as_ref().and(battery).and_then(|b| b.charge_speeds());
     let condition = extras
         .read(
             Extra::Condition,
@@ -215,7 +221,7 @@ async fn battery_column<C: BatteryControl>(
                 .map(|b| b.condition()),
         )
         .await;
-    (info, charge_speeds, condition)
+    (info, condition)
 }
 
 async fn extender_column<C: BatteryControl>(
@@ -314,7 +320,7 @@ where
         request,
         failures: Vec::new(),
     };
-    let (info, charge_speeds, condition) = battery_column(&mut extras, controls).await;
+    let (info, condition) = battery_column(&mut extras, controls).await;
     // Asked of the ports control rather than the pack's: a board can have
     // one and not the other.
     let ports = extras
@@ -344,7 +350,6 @@ where
     let (thermal, thresholds, fan_duties, throttle) = thermal_column(&mut extras, controls).await;
     let reading = Reading {
         info,
-        charge_speeds,
         condition,
         ports,
         chassis,
@@ -379,53 +384,21 @@ mod tests {
 
     #[test]
     fn merging_requests_preserves_each_extra_independently() {
-        let empty = Request::default();
+        let empty = Request::EMPTY;
         let requests = [
-            Request {
-                battery: true,
-                ..empty
-            },
-            Request {
-                condition: true,
-                ..empty
-            },
-            Request {
-                ports: true,
-                ..empty
-            },
-            Request {
-                chassis: true,
-                ..empty
-            },
-            Request {
-                deck: true,
-                ..empty
-            },
-            Request {
-                privacy_switches: true,
-                ..empty
-            },
-            Request {
-                extender: true,
-                ..empty
-            },
-            Request { usb: true, ..empty },
-            Request {
-                charging_led_side: true,
-                ..empty
-            },
-            Request {
-                thermal: true,
-                ..empty
-            },
-            Request {
-                thresholds: true,
-                ..empty
-            },
-            Request {
-                fan_duty: true,
-                ..empty
-            },
+            Request::BATTERY,
+            Request::CONDITION,
+            Request::PORTS,
+            Request::CHASSIS,
+            Request::DECK,
+            Request::PRIVACY_SWITCHES,
+            Request::EXTENDER,
+            Request::USB,
+            Request::CHARGING_LED_SIDE,
+            Request::THERMAL,
+            Request::THRESHOLDS,
+            Request::FAN_DUTY,
+            Request::THROTTLE,
         ];
         assert_eq!(empty.with(empty), empty);
         for request in requests {
@@ -437,48 +410,29 @@ mod tests {
 
     #[test]
     fn merging_requests_keeps_the_extras_from_both_views() {
-        let left = Request {
-            battery: true,
-            ports: true,
-            deck: true,
-            extender: true,
-            charging_led_side: true,
-            thresholds: true,
-            ..Request::default()
-        };
-        let right = Request {
-            condition: true,
-            chassis: true,
-            privacy_switches: true,
-            usb: true,
-            thermal: true,
-            fan_duty: true,
-            throttle: true,
-            ..Request::default()
-        };
-        let both = Request {
-            battery: true,
-            condition: true,
-            ports: true,
-            chassis: true,
-            deck: true,
-            privacy_switches: true,
-            extender: true,
-            usb: true,
-            charging_led_side: true,
-            thermal: true,
-            thresholds: true,
-            fan_duty: true,
-            throttle: true,
-        };
-        assert_eq!(left.with(right), both);
+        let left = Request::BATTERY
+            .with(Request::PORTS)
+            .with(Request::DECK)
+            .with(Request::EXTENDER)
+            .with(Request::CHARGING_LED_SIDE)
+            .with(Request::THRESHOLDS);
+        let right = Request::CONDITION
+            .with(Request::CHASSIS)
+            .with(Request::PRIVACY_SWITCHES)
+            .with(Request::USB)
+            .with(Request::THERMAL)
+            .with(Request::FAN_DUTY)
+            .with(Request::THROTTLE);
+        let both = left.with(right);
         assert_eq!(right.with(left), both);
+        assert!(both.contains(left));
+        assert!(both.contains(right));
     }
 
     #[test]
     fn nothing_requested_reads_nothing() {
         let (_, controls) = detected();
-        let (reading, failures) = ready(read(&controls, Request::default()));
+        let (reading, failures) = ready(read(&controls, Request::EMPTY));
         assert!(reading.info.is_none());
         assert!(reading.ports.is_none());
         assert!(reading.chassis.is_none());
@@ -488,13 +442,9 @@ mod tests {
     #[test]
     fn a_requested_extra_arrives_and_the_rest_do_not() {
         let (_, controls) = detected();
-        let request = Request {
-            battery: true,
-            ..Request::default()
-        };
-        let (reading, failures) = ready(read(&controls, request));
+        let (reading, failures) = ready(read(&controls, Request::BATTERY));
         assert!(reading.info.is_some());
-        assert!(reading.charge_speeds.is_some());
+        assert!(reading.charge_speeds().is_some());
         assert!(reading.chassis.is_none());
         assert!(failures.is_empty());
     }
@@ -503,12 +453,7 @@ mod tests {
     fn a_failed_extra_is_reported_and_arrives_as_none() {
         let (machine, controls) = detected();
         machine.chassis.fail(DeviceError::Failed("no reply".into()));
-        let request = Request {
-            battery: true,
-            chassis: true,
-            ..Request::default()
-        };
-        let (reading, failures) = ready(read(&controls, request));
+        let (reading, failures) = ready(read(&controls, Request::BATTERY.with(Request::CHASSIS)));
         assert!(reading.info.is_some());
         assert!(reading.chassis.is_none());
         let failed: Vec<Extra> = failures.iter().map(|f| f.extra).collect();
@@ -521,12 +466,9 @@ mod tests {
         machine
             .battery
             .fail(DeviceError::Unreachable("gone".into()));
-        let request = Request {
-            battery: true,
-            chassis: true,
-            privacy_switches: true,
-            ..Request::default()
-        };
+        let request = Request::BATTERY
+            .with(Request::CHASSIS)
+            .with(Request::PRIVACY_SWITCHES);
         let (reading, failures) = ready(read(&controls, request));
         assert!(reading.chassis.is_none());
         assert!(reading.privacy_switches.is_none());
@@ -537,12 +479,9 @@ mod tests {
     #[test]
     fn an_extra_the_device_does_not_offer_is_not_read() {
         let (_, controls) = detected();
-        let request = Request {
-            battery: true,
-            condition: true,
-            extender: true,
-            ..Request::default()
-        };
+        let request = Request::BATTERY
+            .with(Request::CONDITION)
+            .with(Request::EXTENDER);
         let (reading, failures) = ready(read(&controls, request));
         assert!(reading.info.is_some());
         assert!(reading.condition.is_none());
@@ -555,11 +494,7 @@ mod tests {
         let machine = Machine::new();
         machine.extender.set(true);
         let controls = ready(Controls::detect(&machine)).unwrap();
-        let request = Request {
-            extender: true,
-            ..Request::default()
-        };
-        let (reading, failures) = ready(read(&controls, request));
+        let (reading, failures) = ready(read(&controls, Request::EXTENDER));
         assert_eq!(
             reading.extender.map(|extender| extender.charge_limit),
             Some(100)
@@ -569,7 +504,7 @@ mod tests {
         machine
             .charge_limit
             .fail(DeviceError::Failed("no reply".into()));
-        let (reading, failures) = ready(read(&controls, request));
+        let (reading, failures) = ready(read(&controls, Request::EXTENDER));
         assert!(reading.extender.is_none());
         let failed: Vec<Extra> = failures.iter().map(|f| f.extra).collect();
         assert_eq!(failed, [Extra::ChargeLimit]);
@@ -578,22 +513,14 @@ mod tests {
     #[test]
     fn the_extender_brings_the_battery_block() {
         let (_, controls) = detected();
-        let request = Request {
-            extender: true,
-            ..Request::default()
-        };
-        let (reading, _) = ready(read(&controls, request));
+        let (reading, _) = ready(read(&controls, Request::EXTENDER));
         assert!(reading.info.is_some());
     }
 
     #[test]
     fn the_temperatures_are_read_without_the_thresholds_unless_asked() {
         let (_, controls) = detected();
-        let request = Request {
-            thermal: true,
-            ..Request::default()
-        };
-        let (reading, failures) = ready(read(&controls, request));
+        let (reading, failures) = ready(read(&controls, Request::THERMAL));
         assert_eq!(reading.thermal.unwrap().fans[0].rpm, 2400);
         assert!(reading.thresholds.is_none());
         assert!(failures.is_empty());
@@ -602,11 +529,7 @@ mod tests {
     #[test]
     fn the_thresholds_arrive_when_asked() {
         let (_, controls) = detected();
-        let request = Request {
-            thresholds: true,
-            ..Request::default()
-        };
-        let (reading, _) = ready(read(&controls, request));
+        let (reading, _) = ready(read(&controls, Request::THRESHOLDS));
         assert_eq!(reading.thresholds.unwrap()[0].high, Some(361));
         assert!(reading.thermal.is_none());
     }
@@ -614,11 +537,7 @@ mod tests {
     #[test]
     fn the_fan_duties_arrive_when_asked() {
         let (_, controls) = detected();
-        let request = Request {
-            fan_duty: true,
-            ..Request::default()
-        };
-        let (reading, _) = ready(read(&controls, request));
+        let (reading, _) = ready(read(&controls, Request::FAN_DUTY));
         assert_eq!(reading.fan_duties.unwrap()[0].percent, 45);
         assert!(reading.thermal.is_none());
     }
@@ -628,12 +547,7 @@ mod tests {
         let machine = Machine::new();
         machine.fan_duty.set(false);
         let controls = ready(Controls::detect(&machine)).unwrap();
-        let request = Request {
-            thermal: true,
-            fan_duty: true,
-            ..Request::default()
-        };
-        let (reading, failures) = ready(read(&controls, request));
+        let (reading, failures) = ready(read(&controls, Request::THERMAL.with(Request::FAN_DUTY)));
         assert!(reading.thermal.is_some());
         assert!(reading.fan_duties.is_none());
         assert!(failures.is_empty());
@@ -644,12 +558,8 @@ mod tests {
         let machine = Machine::new();
         machine.thresholds.set(false);
         let controls = ready(Controls::detect(&machine)).unwrap();
-        let request = Request {
-            thermal: true,
-            thresholds: true,
-            ..Request::default()
-        };
-        let (reading, failures) = ready(read(&controls, request));
+        let (reading, failures) =
+            ready(read(&controls, Request::THERMAL.with(Request::THRESHOLDS)));
         assert!(reading.thermal.is_some());
         assert!(reading.thresholds.is_none());
         assert!(failures.is_empty());

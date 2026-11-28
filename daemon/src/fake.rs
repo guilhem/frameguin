@@ -5,17 +5,14 @@
 //! Answers for polkit as well, with one fixed answer, so it runs only on a
 //! private bus named by `DBUS_SYSTEM_BUS_ADDRESS`.
 
-mod interface;
 #[path = "fake/profile.rs"]
 mod profile;
-mod root;
-mod served;
-mod service;
 
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use frameguin_daemon::root;
 use zbus::Connection;
 
 use crate::polkit::Polkit;

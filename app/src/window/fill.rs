@@ -11,6 +11,7 @@ use gtk4::glib;
 use super::{TabKind, Ui, widgets};
 use crate::about;
 use crate::mapped::{Once, while_mapped};
+use crate::synced::connect_button;
 
 /// How long the window waits before asking an unreachable daemon again, and
 /// the ceiling the wait doubles up to. Bounded rather than endless-fast: the
@@ -397,21 +398,17 @@ impl Init {
 /// countdown.
 pub(super) fn attach(window: &adw::ApplicationWindow, ui: &Rc<Ui>, empty: EmptyPage) {
     // The report goes into the issue body rather than onto the clipboard with
-    // instructions to paste it somewhere.
+    // instructions to paste it somewhere. Insensitive for the length of the
+    // gather: this is offered from the state where nothing answers, so a
+    // second click would open a second bus connection and a second browser tab.
     let report_ui = ui.clone();
-    empty.report.connect_clicked(move |button| {
-        // Insensitive for the length of the gather: this is offered from the
-        // state where nothing answers, so a second click would open a second
-        // bus connection and a second browser tab.
-        button.set_sensitive(false);
+    connect_button(&empty.report, move |_| {
         let ui = report_ui.clone();
-        let button = button.clone();
-        glib::spawn_future_local(async move {
+        async move {
             if let Err(e) = about::report_issue().await {
                 ui.toast(&format!("Opening the browser failed: {e}"));
             }
-            button.set_sensitive(true);
-        });
+        }
     });
     let init = Rc::new(Init {
         ui: ui.clone(),

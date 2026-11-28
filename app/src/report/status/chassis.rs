@@ -20,7 +20,7 @@ use frameguin_modelview::chassis::{
 use frameguin_wire::Bus;
 use gtk4 as gtk;
 
-use super::{Section, Sidebar, Writes, written};
+use super::{Section, Sidebar, Writes};
 use crate::reading::Feed;
 use crate::report::value;
 use crate::synced::{combo_selection, connect_button, connect_combo, string_list};
@@ -40,14 +40,10 @@ pub(super) fn add(
     let found_open = value(&group, "Times found open at power-up");
     page.add(&group);
     let has_deck = chassis.has(ChassisFeature::Deck);
-    let deck = has_deck.then(|| Deck::build(&page, feed, chassis, deck::load(platform), writes));
+    let deck = has_deck.then(|| Deck::build(&page, chassis, deck::load(platform), writes));
     let row = sidebar.add(section, "Chassis", &page);
 
-    let request = Request {
-        chassis: true,
-        deck: has_deck,
-        ..Request::default()
-    };
+    let request = Request::CHASSIS.with(Request::DECK.when(has_deck));
     let guard = writes.guard.clone();
     sidebar.follow(feed, request, move |reading| {
         if let Some(state) = reading.chassis {
@@ -77,7 +73,6 @@ struct Deck {
 impl Deck {
     fn build(
         page: &adw::PreferencesPage,
-        feed: &Rc<Feed>,
         chassis: &Rc<Chassis<Bus>>,
         load: Option<DeckLoad>,
         writes: &Rc<Writes>,
@@ -107,7 +102,7 @@ impl Deck {
         page.add(&group);
 
         let shown = Rc::new(Cell::new(None));
-        let (moved, declined, feeding) = (mode.downgrade(), shown.clone(), Rc::downgrade(feed));
+        let (moved, declined) = (mode.downgrade(), shown.clone());
         connect_combo(
             &writes.guard,
             writes,
@@ -115,9 +110,9 @@ impl Deck {
             &mode,
             deck_mode_at,
             move |writes, chassis, wanted| {
-                let (moved, declined, feed) = (moved.clone(), declined.clone(), feeding.clone());
+                let (moved, declined) = (moved.clone(), declined.clone());
                 async move {
-                    let (Some(combo), Some(feed)) = (moved.upgrade(), feed.upgrade()) else {
+                    let Some(combo) = moved.upgrade() else {
                         return;
                     };
                     if wanted == DeckMode::ForceOff
@@ -128,21 +123,18 @@ impl Deck {
                             .sync(|| combo.set_selected(combo_selection(declined.get())));
                         return;
                     }
-                    let written = written(&feed, &combo, None, || chassis.set_deck_mode(wanted));
+                    let written = writes.written(&combo, None, || chassis.set_deck_mode(wanted));
                     if let Err(e) = written.await {
                         writes.toast_error("Setting the input deck's mode", e);
                     }
                 }
             },
         );
-        let (pressed, feeding) = (reset.downgrade(), Rc::downgrade(feed));
-        connect_button(writes, chassis, &reset, move |writes, chassis| {
-            let (pressed, feed) = (pressed.clone(), feeding.clone());
+        let (reset_writes, reset_chassis) = (writes.clone(), chassis.clone());
+        connect_button(&reset, move |button| {
+            let (writes, chassis) = (reset_writes.clone(), reset_chassis.clone());
             async move {
-                let (Some(button), Some(feed)) = (pressed.upgrade(), feed.upgrade()) else {
-                    return;
-                };
-                if let Err(e) = written(&feed, &button, None, || chassis.reset_deck()).await {
+                if let Err(e) = writes.written(&button, None, || chassis.reset_deck()).await {
                     writes.toast_error("Resetting the input deck", e);
                 }
             }

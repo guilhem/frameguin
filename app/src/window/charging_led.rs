@@ -66,15 +66,16 @@ impl Group {
     /// whether or not anyone touches the app.
     pub(crate) fn watch(&self, ui: &Rc<Ui>) {
         let label = self.side.clone();
-        let request = Request {
-            charging_led_side: true,
-            ..Request::default()
-        };
-        show_while_mapped(&ui.feed, &self.side_row, request, move |reading| {
-            if let Some(side) = reading.charging_led_side {
-                label.set_label(side_label(side));
-            }
-        });
+        show_while_mapped(
+            &ui.feed,
+            &self.side_row,
+            Request::CHARGING_LED_SIDE,
+            move |reading| {
+                if let Some(side) = reading.charging_led_side {
+                    label.set_label(side_label(side));
+                }
+            },
+        );
     }
 
     pub(crate) fn has_fed_rows(&self) -> bool {

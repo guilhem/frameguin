@@ -153,8 +153,8 @@ impl Ui {
         let mut values = TrayValues::offered(controls);
         self.load_fed(&mut values).await;
         for kind in TabKind::ALL {
-            for member in kind.members(self.groups()) {
-                member.load(self, controls, &mut values).await;
+            for &group in kind.members() {
+                self.load_group(group, controls, &mut values).await;
             }
         }
         self.sync_tray(values);
@@ -165,23 +165,51 @@ impl Ui {
     /// own on screen, a fill would read for another window's rows instead.
     async fn load_tab(&self, kind: TabKind, controls: &Controls<Bus>) {
         let mut values = TrayValues::default();
-        let members = kind.members(self.groups());
-        if members.iter().any(Member::has_fed_rows) {
+        let members = kind.members();
+        if members.iter().any(|&group| self.has_fed_rows(group)) {
             self.load_fed(&mut values).await;
         }
-        for member in members {
-            member.load(self, controls, &mut values).await;
+        for &group in members {
+            self.load_group(group, controls, &mut values).await;
         }
         self.sync_tray(values);
     }
 
-    fn groups(&self) -> Groups<'_> {
-        Groups {
-            battery: &self.battery,
-            power_led: &self.power_led,
-            charging_led: &self.charging_led,
-            touchpad: &self.touchpad,
-            touchscreen: &self.touchscreen,
+    fn has_fed_rows(&self, group: TabGroup) -> bool {
+        match group {
+            TabGroup::Battery => self.battery.has_fed_rows(),
+            TabGroup::ChargingLed => self.charging_led.has_fed_rows(),
+            TabGroup::PowerLed | TabGroup::Touchpad | TabGroup::Touchscreen => false,
+        }
+    }
+
+    async fn load_group(&self, group: TabGroup, controls: &Controls<Bus>, values: &mut TrayValues) {
+        match group {
+            TabGroup::Battery => {
+                if let Some(battery) = &controls.battery {
+                    self.battery.load(self, battery, values).await;
+                }
+            }
+            TabGroup::PowerLed => {
+                if let Some(power_led) = &controls.power_led {
+                    self.power_led.load(self, power_led).await;
+                }
+            }
+            TabGroup::ChargingLed => {
+                if let Some(charging_led) = &controls.charging_led {
+                    self.charging_led.load(self, charging_led).await;
+                }
+            }
+            TabGroup::Touchpad => {
+                if let Some(touchpad) = &controls.touchpad {
+                    self.touchpad.load(self, touchpad).await;
+                }
+            }
+            TabGroup::Touchscreen => {
+                if let Some(touchscreen) = &controls.touchscreen {
+                    self.touchscreen.load(self, touchscreen, values).await;
+                }
+            }
         }
     }
 
@@ -286,23 +314,26 @@ pub(super) enum TabKind {
     Lights,
 }
 
+#[derive(Clone, Copy)]
+enum TabGroup {
+    Battery,
+    PowerLed,
+    ChargingLed,
+    Touchpad,
+    Touchscreen,
+}
+
 impl TabKind {
     /// In the order the switcher shows them.
     const ALL: [Self; 3] = [Self::Power, Self::Input, Self::Lights];
 
     /// The one list of what a tab holds, which both building the tab and
     /// loading it read.
-    fn members(self, groups: Groups<'_>) -> Vec<Member<'_>> {
+    const fn members(self) -> &'static [TabGroup] {
         match self {
-            Self::Power => vec![Member::Battery(groups.battery)],
-            Self::Input => vec![
-                Member::Touchpad(groups.touchpad),
-                Member::Touchscreen(groups.touchscreen),
-            ],
-            Self::Lights => vec![
-                Member::PowerLed(groups.power_led),
-                Member::ChargingLed(groups.charging_led),
-            ],
+            Self::Power => &[TabGroup::Battery],
+            Self::Input => &[TabGroup::Touchpad, TabGroup::Touchscreen],
+            Self::Lights => &[TabGroup::PowerLed, TabGroup::ChargingLed],
         }
     }
 
@@ -323,81 +354,16 @@ impl TabKind {
     }
 }
 
-/// Every group a tab can hold, borrowed from wherever they were built.
-#[derive(Clone, Copy)]
-struct Groups<'a> {
-    battery: &'a battery::Group,
-    power_led: &'a power_led::Group,
-    charging_led: &'a charging_led::Group,
-    touchpad: &'a touchpad::Group,
-    touchscreen: &'a touchscreen::Group,
-}
-
-enum Member<'a> {
-    Battery(&'a battery::Group),
-    PowerLed(&'a power_led::Group),
-    ChargingLed(&'a charging_led::Group),
-    Touchpad(&'a touchpad::Group),
-    Touchscreen(&'a touchscreen::Group),
-}
-
-impl Member<'_> {
-    fn widgets(&self) -> Vec<&adw::PreferencesGroup> {
-        match self {
-            Self::Battery(group) => vec![&group.state, &group.limits],
-            Self::PowerLed(group) => vec![&group.widget],
-            Self::ChargingLed(group) => vec![&group.widget],
-            Self::Touchpad(group) => vec![&group.widget],
-            Self::Touchscreen(group) => vec![&group.widget],
-        }
-    }
-
-    fn has_fed_rows(&self) -> bool {
-        match self {
-            Self::Battery(group) => group.has_fed_rows(),
-            Self::ChargingLed(group) => group.has_fed_rows(),
-            Self::PowerLed(_) | Self::Touchpad(_) | Self::Touchscreen(_) => false,
-        }
-    }
-
-    /// Loads the group where its control is.
-    async fn load(&self, ui: &Ui, controls: &Controls<Bus>, values: &mut TrayValues) {
-        match self {
-            Self::Battery(group) => {
-                if let Some(battery) = &controls.battery {
-                    group.load(ui, battery, values).await;
-                }
-            }
-            Self::PowerLed(group) => {
-                if let Some(power_led) = &controls.power_led {
-                    group.load(ui, power_led).await;
-                }
-            }
-            Self::ChargingLed(group) => {
-                if let Some(charging_led) = &controls.charging_led {
-                    group.load(ui, charging_led).await;
-                }
-            }
-            Self::Touchpad(group) => {
-                if let Some(touchpad) = &controls.touchpad {
-                    group.load(ui, touchpad).await;
-                }
-            }
-            Self::Touchscreen(group) => {
-                if let Some(touchscreen) = &controls.touchscreen {
-                    group.load(ui, touchscreen, values).await;
-                }
-            }
-        }
-    }
-}
-
-fn add_tab(stack: &adw::ViewStack, kind: TabKind, groups: Groups<'_>) -> Tab {
+fn add_tab(
+    stack: &adw::ViewStack,
+    kind: TabKind,
+    widgets_for: &impl Fn(TabGroup) -> Vec<adw::PreferencesGroup>,
+) -> Tab {
     let content = adw::PreferencesPage::new();
     let widgets: Vec<adw::PreferencesGroup> = kind
-        .members(groups)
+        .members()
         .iter()
-        .flat_map(|member| member.widgets().into_iter().cloned())
+        .flat_map(|&group| widgets_for(group))
         .collect();
     for widget in &widgets {
         content.add(widget);
@@ -444,16 +410,16 @@ pub(crate) fn build_window(
     let power_led = power_led::Group::build();
     let charging_led = charging_led::Group::build();
     let stack = adw::ViewStack::new();
-    let groups = Groups {
-        battery: &battery,
-        power_led: &power_led,
-        charging_led: &charging_led,
-        touchpad: &touchpad,
-        touchscreen: &touchscreen,
+    let widgets_for = |group| match group {
+        TabGroup::Battery => vec![battery.state.clone(), battery.limits.clone()],
+        TabGroup::PowerLed => vec![power_led.widget.clone()],
+        TabGroup::ChargingLed => vec![charging_led.widget.clone()],
+        TabGroup::Touchpad => vec![touchpad.widget.clone()],
+        TabGroup::Touchscreen => vec![touchscreen.widget.clone()],
     };
     let tabs = TabKind::ALL
         .into_iter()
-        .map(|kind| add_tab(&stack, kind, groups))
+        .map(|kind| add_tab(&stack, kind, &widgets_for))
         .collect();
 
     let preferences = preferences::Group::build(&dangerous);

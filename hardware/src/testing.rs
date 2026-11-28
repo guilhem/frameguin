@@ -360,7 +360,7 @@ impl PowerLedEc for LedEc {
 /// A LED class with one node, or none, keeping the kernel's account of
 /// whether the LED is held dark.
 pub struct Leds {
-    pub node: Option<PathBuf>,
+    pub controllable: bool,
     pub dark: Mutex<bool>,
     pub refusing_release: bool,
     pub log: Log,
@@ -369,7 +369,7 @@ pub struct Leds {
 impl Default for Leds {
     fn default() -> Self {
         Self {
-            node: Some(PathBuf::from("/sys/class/leds/power")),
+            controllable: true,
             dark: Mutex::new(false),
             refusing_release: false,
             log: Log::default(),
@@ -378,25 +378,29 @@ impl Default for Leds {
 }
 
 impl LedClass for Leds {
-    fn controllable(&self) -> Option<PathBuf> {
-        self.node.clone()
+    fn controllable(&self) -> bool {
+        self.controllable
     }
 
-    fn held_dark(&self) -> Option<PathBuf> {
-        self.dark
-            .lock()
-            .unwrap()
-            .then(|| self.node.clone())
-            .flatten()
+    fn held_dark(&self) -> bool {
+        self.controllable && *self.dark.lock().unwrap()
     }
 
-    fn darken(&self, _dir: &Path) -> DeviceResult<()> {
+    fn darken(&self) -> DeviceResult<()> {
+        if !self.controllable {
+            return Err(DeviceError::NotSupported(
+                "the kernel has no node to hold this LED with".into(),
+            ));
+        }
         *self.dark.lock().unwrap() = true;
         self.log.lock().unwrap().push("darken".into());
         Ok(())
     }
 
-    fn release(&self, _dir: &Path) -> DeviceResult<()> {
+    fn release(&self) -> DeviceResult<()> {
+        if !self.held_dark() {
+            return Ok(());
+        }
         if self.refusing_release {
             return Err(DeviceError::Failed("trigger: permission denied".into()));
         }

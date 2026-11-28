@@ -133,19 +133,16 @@ pub(crate) fn connect_combo<O: 'static, C: 'static, T, Fut: Future<Output = ()> 
     });
 }
 
-/// The button takes no second press while the write it started is in flight.
-pub(crate) fn connect_button<O: 'static, C: 'static, Fut: Future<Output = ()> + 'static>(
-    owner: &Rc<O>,
-    control: &Rc<C>,
+/// The button takes no second press while the work it started is in flight.
+pub(crate) fn connect_button<Fut: Future<Output = ()> + 'static>(
     button: &gtk::Button,
-    write: impl Fn(Rc<O>, Rc<C>) -> Fut + 'static,
+    work: impl Fn(gtk::Button) -> Fut + 'static,
 ) {
-    let (owner, control) = (owner.clone(), control.clone());
     button.connect_clicked(move |button| {
         button.set_sensitive(false);
-        let (pressed, write) = (button.downgrade(), write(owner.clone(), control.clone()));
+        let (pressed, future) = (button.downgrade(), work(button.clone()));
         glib::spawn_future_local(async move {
-            write.await;
+            future.await;
             if let Some(button) = pressed.upgrade() {
                 button.set_sensitive(true);
             }

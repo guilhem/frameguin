@@ -1,7 +1,7 @@
 //! A mirror: the last write the hardware took, for a value it cannot read
 //! back, believed for the lifetime of whatever holds it.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use frameguin_contract::DeviceResult;
 
@@ -28,17 +28,13 @@ impl Mirrors {
         self.restore().wanted(name)
     }
 
-    /// One mirror per key: a second over the same key holds a copy the
-    /// first's writes do not move.
     pub(crate) fn value<V: Stored>(&self, key: &str, lifetime: Lifetime) -> Mirror<V> {
-        let value = V::load(self.store.as_ref(), key);
-        let evidence = lifetime.recall(self.store.get(&evidence_key(key)).as_deref());
         Mirror {
             store: self.store.clone(),
             holders: self.holders.clone(),
             key: key.to_owned(),
             lifetime,
-            held: Mutex::new(value.zip(evidence)),
+            _value: std::marker::PhantomData,
         }
     }
 }
@@ -53,7 +49,7 @@ pub(crate) struct Mirror<V> {
     holders: Holders,
     key: String,
     lifetime: Lifetime,
-    held: Mutex<Option<(V, Evidence)>>,
+    _value: std::marker::PhantomData<V>,
 }
 
 impl<V: Stored> Mirror<V> {
@@ -67,7 +63,7 @@ impl<V: Stored> Mirror<V> {
     ) -> DeviceResult<()> {
         let evidence = self.lifetime.witness(&self.holders);
         write()?;
-        self.hold(evidence.map(|evidence| (value, evidence)));
+        self.hold(evidence.as_ref().map(|evidence| (&value, evidence)));
         Ok(())
     }
 
@@ -91,20 +87,20 @@ impl<V: Stored> Mirror<V> {
     }
 
     pub(crate) fn current(&self) -> Option<V> {
-        let held = self.held.lock().unwrap();
-        held.as_ref()
-            .filter(|(_, evidence)| evidence.proves(&self.holders))
-            .map(|(value, _)| value.clone())
+        let value = V::load(self.store.as_ref(), &self.key)?;
+        let evidence = self
+            .lifetime
+            .recall(self.store.get(&evidence_key(&self.key)).as_deref())?;
+        evidence.proves(&self.holders).then_some(value)
     }
 
-    fn hold(&self, held: Option<(V, Evidence)>) {
+    fn hold(&self, held: Option<(&V, &Evidence)>) {
         self.store
-            .set(&self.key, held.as_ref().map(|(value, _)| value.stored()));
+            .set(&self.key, held.map(|(value, _)| value.stored()));
         self.store.set(
             &evidence_key(&self.key),
-            held.as_ref().and_then(|(_, evidence)| evidence.stored()),
+            held.and_then(|(_, evidence)| evidence.stored()),
         );
-        *self.held.lock().unwrap() = held;
     }
 }
 

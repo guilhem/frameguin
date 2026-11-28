@@ -57,20 +57,13 @@ impl Stored for Brightness {
 /// reports the duty, only the level it will eventually become.
 const LEVEL_SETTLE: Duration = Duration::from_millis(150);
 
-/// A settled write, resolved from its level before anything is written:
-/// both ways of a level being impossible are answered by the resolving.
-enum Write {
-    Level(PowerLedLevel),
-    Dark,
-}
-
 pub struct PowerLed {
     ec: Arc<dyn PowerLedEc>,
     leds: Box<dyn LedClass>,
     levels: Vec<PowerLedLevel>,
     wanted: Wanted<Brightness>,
     /// An Off written while [`release`](Self::release) waits out
-    /// [`LEVEL_SETTLE`] would be relit by its `release_held`.
+    /// [`LEVEL_SETTLE`] would be relit by its `release`.
     writing: Mutex<()>,
 }
 
@@ -91,7 +84,7 @@ impl PowerLed {
     pub fn new(ec: Arc<dyn PowerLedEc>, leds: Box<dyn LedClass>, mirrors: &Mirrors) -> Self {
         let custom = ec.custom_power_led_levels();
         let auto = ec.power_led_auto();
-        let off_node = leds.controllable().is_some();
+        let off_node = leds.controllable();
         let levels = PowerLedLevel::ALL
             .into_iter()
             .filter(|level| match level {
@@ -121,22 +114,6 @@ impl PowerLed {
         }
     }
 
-    fn write_for(&self, level: PowerLedLevel) -> DeviceResult<Write> {
-        match level {
-            PowerLedLevel::Off => self
-                .leds
-                .controllable()
-                .map(|_| Write::Dark)
-                .ok_or_else(|| {
-                    DeviceError::NotSupported("no kernel LED node for the power LED".into())
-                }),
-            PowerLedLevel::Custom => Err(DeviceError::InvalidArgs(
-                "custom is what the EC reports after a percentage write, not a level to set".into(),
-            )),
-            level => Ok(Write::Level(level)),
-        }
-    }
-
     /// Returns the LED to the EC if the kernel is holding it dark, so that a
     /// write of a level or a percentage is visible rather than swallowed by
     /// an LED the EC no longer drives.
@@ -148,11 +125,11 @@ impl PowerLed {
     /// The EC has the level by then, so a swallowed refusal would report a
     /// brightness the dark LED never shows.
     async fn release(&self) -> DeviceResult<()> {
-        if self.leds.held_dark().is_none() {
+        if !self.leds.held_dark() {
             return Ok(());
         }
         Timer::after(LEVEL_SETTLE).await;
-        self.leds.release_held().map_err(|e| {
+        self.leds.release().map_err(|e| {
             DeviceError::Failed(format!("the EC took the write but the LED stays off: {e}"))
         })
     }
@@ -182,7 +159,7 @@ impl Restorable for PowerLed {
 impl PowerLedControl for PowerLed {
     async fn brightness(&self) -> DeviceResult<(u8, PowerLedLevel)> {
         let (percent, level) = self.ec.power_led_level()?;
-        if self.leds.held_dark().is_some() {
+        if self.leds.held_dark() {
             return Ok((percent, PowerLedLevel::Off));
         }
         Ok((percent, level))
@@ -197,18 +174,19 @@ impl PowerLedControl for PowerLed {
     /// here rather than in each caller's memory of it, since an EC-driven
     /// write that skipped it would never be seen.
     async fn set_level(&self, level: PowerLedLevel) -> DeviceResult<()> {
-        let write = self.write_for(level)?;
+        if level == PowerLedLevel::Custom {
+            return Err(DeviceError::InvalidArgs(
+                "custom is what the EC reports after a percentage write, not a level to set".into(),
+            ));
+        }
         let _writing = self.writing.lock().await;
-        let wanted = match write {
-            Write::Dark => {
-                self.leds.hold_dark()?;
-                None
-            }
-            Write::Level(level) => {
-                self.ec.set_power_led_level(level)?;
-                self.release().await?;
-                Some(Brightness::Level(level))
-            }
+        let wanted = if level == PowerLedLevel::Off {
+            self.leds.darken()?;
+            None
+        } else {
+            self.ec.set_power_led_level(level)?;
+            self.release().await?;
+            Some(Brightness::Level(level))
         };
         self.wanted.set(wanted.as_ref());
         Ok(())
@@ -273,7 +251,7 @@ mod tests {
             ..LedEc::default()
         });
         let leds = Box::new(Leds {
-            node: machine.node.then(|| Leds::default().node).flatten(),
+            controllable: machine.node,
             refusing_release: matches!(machine.refusing, Refusing::Kernel),
             log: log.clone(),
             ..Leds::default()

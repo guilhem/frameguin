@@ -100,11 +100,7 @@ pub(super) fn add(
     });
     let row = sidebar.add(section, "Temperatures", &page);
 
-    let summary = Request {
-        thermal: true,
-        throttle: true,
-        ..Request::default()
-    };
+    let summary = Request::THERMAL.with(Request::THROTTLE);
     let summarized = layout.clone();
     sidebar.follow(feed, summary, move |reading| {
         if let Some(state) = &reading.thermal {
@@ -114,13 +110,10 @@ pub(super) fn add(
     });
 
     let listed = layout.sensors.clone();
-    let request = Request {
-        thermal: true,
-        thresholds: true,
-        fan_duty: true,
-        throttle: true,
-        ..Request::default()
-    };
+    let request = Request::THERMAL
+        .with(Request::THRESHOLDS)
+        .with(Request::FAN_DUTY)
+        .with(Request::THROTTLE);
     show_while_mapped(feed, &page, request, move |reading| {
         if let Some(state) = &reading.thermal {
             let thresholds = reading

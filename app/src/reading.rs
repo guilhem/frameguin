@@ -120,7 +120,7 @@ struct Last {
 
 impl Last {
     fn covers(&self, request: Request) -> bool {
-        self.request.with(request) == self.request
+        self.request.contains(request)
     }
 
     fn fresh(&self) -> bool {
@@ -206,7 +206,7 @@ impl Feed {
         });
         // A window returning from the tray asks for no condition, and a rewind
         // would buy a read it cannot show.
-        if request.condition && !fresh {
+        if request.contains(Request::CONDITION) && !fresh {
             self.ticks.set(0);
         }
         let first = {
@@ -366,7 +366,9 @@ impl Feed {
         // round to it.
         let ticks = self.ticks.get();
         self.ticks.set(ticks.wrapping_add(1));
-        request.condition &= ticks.is_multiple_of(CONDITION_EVERY);
+        if !ticks.is_multiple_of(CONDITION_EVERY) {
+            request = request.without(Request::CONDITION);
+        }
         let (reading, failures) = reading::read(&controls, request).await;
         let reading = Rc::new(reading);
         if self.writes.get() != writes || self.writing.get() > 0 {

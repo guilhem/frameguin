@@ -31,11 +31,7 @@ impl<C: PowerLedControl> PowerLed<C> {
 
     /// The levels are asked for once here, being fixed for the device's run.
     pub async fn detect(control: &Rc<C>) -> Result<Option<Self>> {
-        if present(control.brightness().await)?.is_none() {
-            return Ok(None);
-        }
-        let offered = control.levels().await?;
-        Ok(Some(Self::new(control.clone(), offered)))
+        Ok(present(control.levels().await)?.map(|offered| Self::new(control.clone(), offered)))
     }
 
     pub async fn read(&self) -> Result<Snapshot> {

@@ -132,42 +132,38 @@ pub(crate) async fn debug_info() -> String {
     // Dialled rather than taken from the app's shared connection: this also
     // runs from `--debug-info`, where there is no app to have one, and a
     // report of whether the daemon answers wants asking afresh.
-    let proxy = Bus::connect().await.map(|bus| bus.frameguin);
-    let build = match &proxy {
-        Ok(p) => p
-            .get_build()
-            .await
-            .map(|(version, path)| format!("{version} ({path})"))
-            .map_err(|e| format!("unavailable ({e})")),
-        Err(e) => Err(format!("unreachable ({e})")),
-    };
-    match &build {
-        Ok(v) => out.push_str(&format!("daemon: {v}\n")),
-        // A daemon that answered has just named its own version and path,
-        // which is everything the two lines below would say.
+    match Bus::connect().await {
         Err(e) => {
-            out.push_str(&format!("daemon: {e}\n"));
-            if let Ok(p) = &proxy {
+            out.push_str(&format!("daemon: unreachable ({e})\n"));
+            out.push_str(&format!("service files: {}\n", installed_service_files()));
+        }
+        Ok(bus) => match bus.frameguin.get_build().await {
+            Err(e) => {
+                out.push_str(&format!("daemon: unavailable ({e})\n"));
                 // Labeled with the unit asked about, which the answer does
                 // not name: a drifted unit name would report "not-found" as
                 // confidently as a missing install does.
-                out.push_str(&line(DAEMON_UNIT, unit_state(p.inner().connection()).await));
+                out.push_str(&line(
+                    DAEMON_UNIT,
+                    unit_state(bus.frameguin.inner().connection()).await,
+                ));
+                out.push_str(&format!("service files: {}\n", installed_service_files()));
             }
-            out.push_str(&format!("service files: {}\n", installed_service_files()));
-        }
-    }
-
-    // Only where the daemon answered: these go to the same service, so
-    // asking again buys nothing but another activation timeout apiece — up
-    // to 25 seconds each with a unit installed that never takes the name.
-    if let Ok(p) = &proxy
-        && build.is_ok()
-    {
-        // In the order the daemon answered, which is the journal's too.
-        match p.get_devices().await {
-            Ok(parts) => out.push_str(&part::listing(&parts)),
-            Err(e) => out.push_str(&line("parts", Err(e))),
-        }
+            Ok((version, path)) => {
+                out.push_str(&format!("daemon: {version} ({path})\n"));
+                // The unit state and service files are left out: a daemon that
+                // answered has just named its own version and path.
+                // Only where the daemon answered: this goes to the same
+                // service, so asking again after a failure buys nothing but
+                // another activation timeout — up to 25 seconds with a unit
+                // installed that never takes the name.
+                // In the order the daemon answered, which is the journal's too.
+                match bus.frameguin.get_devices().await {
+                    Ok(parts) => out.push_str(&part::listing(&parts)),
+                    Err(e) => out.push_str(&line("parts", Err(e))),
+                }
+            }
+        },
     }
     out
 }

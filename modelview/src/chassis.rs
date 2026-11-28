@@ -29,22 +29,9 @@ pub fn chassis_summary(open: bool, deck: Option<DeckState>) -> String {
     match deck {
         Some(deck) if deck != DeckState::On => joined([
             state_label(open),
-            format!("Input deck {}", deck_inline(deck)).as_str(),
+            format!("Input deck {}", deck_label(deck).to_ascii_lowercase()).as_str(),
         ]),
         _ => state_label(open).to_owned(),
-    }
-}
-
-/// [`deck_label`]'s words for the middle of a line.
-fn deck_inline(state: DeckState) -> &'static str {
-    match state {
-        DeckState::Off => "off",
-        DeckState::Disconnected => "not detected",
-        DeckState::TurningOn => "detecting",
-        DeckState::On => "on",
-        DeckState::ForceOff => "forced off",
-        DeckState::ForceOn => "forced on",
-        DeckState::NoDetection => "on without detection",
     }
 }
 

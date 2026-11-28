@@ -22,11 +22,8 @@ use frameguin_model::control::ports::Ports;
 use frameguin_model::port::Placement;
 use frameguin_model::reading::Request;
 use frameguin_modelview::battery::{
-    CHARGE_LIMIT_CUSTOM, CHARGE_SPEED_CUSTOM, charge_limit_at, charge_limit_labels,
-    charge_limit_row, charge_speed_at, charge_speed_label, charge_speed_labels, charge_speed_names,
-    charge_speed_row, fastest_custom,
+    ChargeLimitRows, ChargeSpeedRows, charge_speed_label,
     reading::{charge_flow_label, percent_label},
-    with_custom_row,
 };
 use frameguin_modelview::ports::{supply_label, supply_port};
 use frameguin_modelview::rows::Custom;
@@ -115,7 +112,7 @@ impl Group {
         );
         state.add(&charger_row);
         state.add(&state_row);
-        let limit_labels = with_custom_row(charge_limit_labels());
+        let limit_labels = ChargeLimitRows::combo_labels();
         let limit_combo = adw::ComboRow::builder()
             .title("Charge limit")
             .subtitle("Stops charging before the battery is full")
@@ -129,12 +126,16 @@ impl Group {
         let limit_adjustment = gtk::Adjustment::new(floor, floor, ceiling, 5.0, 5.0, 0.0);
         let limit_scale = build_scale(&limit_adjustment, |value| format!("{value:.0}%"));
         limit_custom_row.add_suffix(&limit_scale);
-        reveal_under(&limit_combo, &limit_custom_row, CHARGE_LIMIT_CUSTOM);
+        reveal_under(
+            &limit_combo,
+            &limit_custom_row,
+            ChargeLimitRows::custom_row(),
+        );
         limits.add(&limit_custom_row);
         let speed_combo = adw::ComboRow::builder()
             .title("Charge speed")
             .subtitle("Maximum charging rate")
-            .model(&string_list(&charge_speed_names()))
+            .model(&string_list(&ChargeSpeedRows::preset_names()))
             .sensitive(false)
             .build();
         limits.add(&speed_combo);
@@ -152,7 +153,11 @@ impl Group {
         )]
         let speed_scale = build_scale(&speed_adjustment, |value| charge_speed_label(value as u32));
         speed_custom_row.add_suffix(&speed_scale);
-        reveal_under(&speed_combo, &speed_custom_row, CHARGE_SPEED_CUSTOM);
+        reveal_under(
+            &speed_combo,
+            &speed_custom_row,
+            ChargeSpeedRows::custom_row(),
+        );
         limits.add(&speed_custom_row);
         Self {
             state,
@@ -216,7 +221,7 @@ impl Group {
     fn show_charge_limit(&self, ui: &Ui, percent: u8, custom: Custom) {
         ui.guard.sync(|| {
             select_row(&self.limit_combo, |selected| {
-                charge_limit_row(percent, selected, custom)
+                ChargeLimitRows::row(percent, selected, custom)
             });
             self.limit_scale.set_value(f64::from(percent));
         });
@@ -231,9 +236,10 @@ impl Group {
                 .sync(|| self.speed_combo.set_selected(combo_selection(None)));
             return;
         };
+        let rows = ChargeSpeedRows::new(speeds);
         ui.guard.sync(|| {
             select_row(&self.speed_combo, |selected| {
-                charge_speed_row(speeds, limit, selected, custom)
+                rows.row(limit, selected, custom)
             });
             // Full speed is the absence of a limit, not a position on a
             // slider that can only express one.
@@ -252,11 +258,7 @@ impl Group {
     /// its menu is about to show.
     pub(crate) fn watch(&self, ui: &Rc<Ui>) {
         let row_ui = ui.clone();
-        let request = Request {
-            battery: true,
-            ports: true,
-            ..Request::default()
-        };
+        let request = Request::BATTERY.with(Request::PORTS);
         show_while_mapped(&ui.feed, &self.state_row, request, move |reading| {
             let group = &row_ui.battery;
             if let Some(info) = &reading.info {
@@ -264,7 +266,7 @@ impl Group {
             }
             // The load has only what an earlier reading left, so the first
             // reading after it names the rates where the load found none.
-            if let Some(speeds) = reading.charge_speeds {
+            if let Some(speeds) = reading.charge_speeds() {
                 group.learn_speeds(&row_ui, speeds);
             }
             if let Some(ports) = &reading.ports {
@@ -279,7 +281,7 @@ impl Group {
             ui,
             control,
             &self.limit_combo,
-            charge_limit_at,
+            ChargeLimitRows::at,
             |ui, control, percent| async move {
                 apply_charge_limit(Sink::Window(&ui), &control, percent, Custom::Rederive).await;
             },
@@ -303,7 +305,7 @@ impl Group {
             ui,
             control,
             &self.speed_combo,
-            move |index| charge_speed_at(at_ui.battery.speeds.get()?, index),
+            move |index| ChargeSpeedRows::new(at_ui.battery.speeds.get()?).at(index),
             |ui, control, limit| async move {
                 apply_charge_speed(Sink::Window(&ui), &control, limit, Custom::Rederive).await;
             },
@@ -327,12 +329,13 @@ impl Group {
         if self.speeds.replace(Some(speeds)) == Some(speeds) {
             return;
         }
-        let labels = with_custom_row(charge_speed_labels(speeds));
+        let rows = ChargeSpeedRows::new(speeds);
+        let labels = rows.combo_labels();
         ui.guard.sync(|| {
             self.speed_combo.set_model(Some(&string_list(&labels)));
             self.speed_scale
                 .adjustment()
-                .set_upper(f64::from(fastest_custom(speeds).get()));
+                .set_upper(f64::from(rows.fastest_custom().get()));
         });
     }
 

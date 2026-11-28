@@ -119,11 +119,7 @@ pub(super) fn add(
     let answering = row.clone();
     sidebar.answer(move |target| (target == Target::Battery).then(|| Answer::row(&answering)));
 
-    let summary = Request {
-        battery: true,
-        ..Request::default()
-    };
-    sidebar.follow(feed, summary, move |reading| {
+    sidebar.follow(feed, Request::BATTERY, move |reading| {
         if let Some(info) = &reading.info {
             row.set_subtitle(&charge_brief(info.state));
         }
@@ -133,11 +129,7 @@ pub(super) fn add(
     // Both rows read the pack over I2C, so one feature answers for the pair.
     report.temperature_row.set_visible(condition);
     report.spread_row.set_visible(condition);
-    let request = Request {
-        battery: true,
-        condition,
-        ..Request::default()
-    };
+    let request = Request::BATTERY.with(Request::CONDITION.when(condition));
     show_while_mapped(feed, &page, request, move |reading| report.show(reading));
 }
 

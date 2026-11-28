@@ -5,14 +5,10 @@
 //! action io.github.valeronm.frameguin.manage. Exits after 5 idle
 //! minutes; D-Bus activation restarts it on demand.
 
-mod interface;
-mod root;
-mod served;
-mod service;
-
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use frameguin_daemon::root;
 use frameguin_hardware::device;
 use zbus::Connection;
 

@@ -21,11 +21,7 @@ pub(super) fn add(sidebar: &Rc<Sidebar>, section: Section, feed: &Rc<Feed>) {
     page.add(&group);
     let row = sidebar.add(section, "Privacy", &page);
 
-    let request = Request {
-        privacy_switches: true,
-        ..Request::default()
-    };
-    sidebar.follow(feed, request, move |reading| {
+    sidebar.follow(feed, Request::PRIVACY_SWITCHES, move |reading| {
         if let Some(switches) = reading.privacy_switches {
             row.set_subtitle(&switches_summary(switches));
             camera.set_label(switch_label(switches.camera));

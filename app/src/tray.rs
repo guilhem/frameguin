@@ -11,8 +11,7 @@ use frameguin_model::control::Controls;
 use frameguin_model::control::battery::ChargeSpeeds;
 use frameguin_model::port::Placement;
 use frameguin_modelview::battery::{
-    charge_limit_at, charge_limit_labels, charge_limit_preset_row, charge_speed_at,
-    charge_speed_label, charge_speed_names, charge_speed_preset_row,
+    ChargeLimitRows, ChargeSpeedRows, charge_speed_label,
     reading::{battery_summary, percent_label},
 };
 use frameguin_modelview::ports::supply_summary;
@@ -51,30 +50,7 @@ pub(crate) enum TrayEvent {
 
 pub(crate) struct TrayIcon {
     tx: async_channel::Sender<TrayEvent>,
-    /// The pack as the daemon last reported it, pushed in from the app. The
-    /// one value here that moves on its own, so the menu carries it only
-    /// because opening the menu is what asks for it — and a refresh that
-    /// fails to read leaves the last one standing, the push protocol having
-    /// no way to say "no longer known".
-    battery: Option<BatteryState>,
-    /// Which limits the charger takes, pushed in with the detected controls;
-    /// None until then, which a machine with no pack never changes.
-    battery_features: Option<Vec<BatteryFeature>>,
-    /// Where the ports are, pushed in with the detected controls.
-    placement: Placement,
-    /// The USB-C ports as the daemon last reported them, pushed in from the
-    /// app like the pack above and moving on their own for the same reason.
-    ports: Option<Vec<PortState>>,
-    /// Currently applied charge limit, pushed in from the app so the radio
-    /// group can mark it; None until the first daemon read.
-    charge_limit: Option<u8>,
-    charge_current_limit: Option<ChargeCurrentLimit>,
-    /// Without it the charge speed submenu stays out: a fraction has no rate
-    /// to show or to send.
-    charge_speeds: Option<ChargeSpeeds>,
-    /// Whether the touch panel is on, pushed in from the app; None until the
-    /// first read, which a machine with no panel to switch never makes.
-    touchscreen: Option<bool>,
+    values: TrayValues,
 }
 
 impl TrayIcon {
@@ -82,14 +58,7 @@ impl TrayIcon {
     pub(crate) fn new(tx: async_channel::Sender<TrayEvent>) -> Self {
         Self {
             tx,
-            battery: None,
-            battery_features: None,
-            placement: Placement::default(),
-            ports: None,
-            charge_limit: None,
-            charge_current_limit: None,
-            charge_speeds: None,
-            touchscreen: None,
+            values: TrayValues::default(),
         }
     }
 
@@ -233,7 +202,7 @@ impl TrayIcon {
     /// what they are, where a bare "Not connected" would not.
     fn battery_item(&self) -> Option<ksni::MenuItem<Self>> {
         Some(report_item(
-            battery_summary(self.battery?),
+            battery_summary(self.values.battery?),
             TrayEvent::ShowBattery,
         ))
     }
@@ -250,7 +219,10 @@ impl TrayIcon {
     /// callers name theirs: what the line is about is the menu's to say, and
     /// a menu row has no title of its own to say it in.
     fn supply_item(&self) -> Option<ksni::MenuItem<Self>> {
-        let supply = supply_summary(self.ports.as_ref()?, self.placement);
+        let supply = supply_summary(
+            self.values.ports.as_ref()?,
+            self.values.placement.unwrap_or_default(),
+        );
         Some(report_item(
             format!("Charger: {supply}"),
             TrayEvent::ShowCharger,
@@ -258,7 +230,8 @@ impl TrayIcon {
     }
 
     fn offers(&self, feature: BatteryFeature) -> bool {
-        self.battery_features
+        self.values
+            .battery_features
             .as_ref()
             .is_some_and(|features| features.contains(&feature))
     }
@@ -267,18 +240,21 @@ impl TrayIcon {
         if !self.offers(BatteryFeature::ChargeLimit) {
             return None;
         }
-        let labels = charge_limit_labels();
-        let selected = self.charge_limit.and_then(charge_limit_preset_row);
+        let labels = ChargeLimitRows::preset_labels();
+        let selected = self
+            .values
+            .charge_limit
+            .and_then(ChargeLimitRows::preset_row);
         // A ceiling dialled in from the window sits on no row; the raw value
         // is named rather than dropped, as for the speed below.
-        let unlisted = self.charge_limit.map(percent_label);
+        let unlisted = self.values.charge_limit.map(percent_label);
         Some(radio_submenu(
             "Charge limit",
             selected,
             unlisted.as_deref(),
             labels,
             |tray, row| {
-                if let Some(percent) = charge_limit_at(row) {
+                if let Some(percent) = ChargeLimitRows::at(row) {
                     tray.send(TrayEvent::SetChargeLimit(percent));
                 }
             },
@@ -289,18 +265,20 @@ impl TrayIcon {
         if !self.offers(BatteryFeature::ChargeCurrentLimit) {
             return None;
         }
-        let speeds = self.charge_speeds?;
-        // Bare preset names, not `charge_speed_labels`: those carry the rate in
+        let rows = ChargeSpeedRows::new(self.values.charge_speeds?);
+        // Bare preset names, not `combo_labels`: those carry the rate in
         // brackets, which would nest inside the submenu title's own
         // brackets.
-        let labels = charge_speed_names();
+        let labels = ChargeSpeedRows::preset_names();
         let selected = self
+            .values
             .charge_current_limit
-            .and_then(|limit| charge_speed_preset_row(speeds, limit));
+            .and_then(|limit| rows.preset_row(limit));
         // Named by its preset where there is one, and by the current itself
         // where there isn't — a menu that can only show presets would say
         // nothing at all about a limit dialled in from the window.
         let unlisted = self
+            .values
             .charge_current_limit
             .and_then(ChargeCurrentLimit::milliamps)
             .map(|milliamps| charge_speed_label(milliamps.get()));
@@ -310,7 +288,7 @@ impl TrayIcon {
             unlisted.as_deref(),
             labels,
             move |tray, row| {
-                if let Some(limit) = charge_speed_at(speeds, row) {
+                if let Some(limit) = rows.at(row) {
                     tray.send(TrayEvent::SetChargeSpeed(limit));
                 }
             },
@@ -323,7 +301,7 @@ impl TrayIcon {
     /// every other control. Gated on a reading: the panel's device answers
     /// for itself, and the app hears of it by reading it.
     fn touchscreen_item(&self) -> Option<ksni::MenuItem<Self>> {
-        let enabled = self.touchscreen?;
+        let enabled = self.values.touchscreen?;
         let options = state_labels();
         let row = state_row(enabled)?;
         Some(radio_submenu(
@@ -346,13 +324,25 @@ impl TrayIcon {
 /// speeds resolve against comes only from a reload or the tray's own read.
 #[derive(Clone, Default)]
 pub(crate) struct TrayValues {
+    /// The pack as the daemon last reported it. The one value here that moves
+    /// on its own, so the menu carries it only because opening the menu is
+    /// what asks for it — and a refresh that fails to read leaves the last
+    /// one standing, the push protocol having no way to say "no longer
+    /// known".
     pub(crate) battery: Option<BatteryState>,
+    /// Which limits the charger takes, pushed in with the detected controls;
+    /// None until then, which a machine with no pack never changes.
     pub(crate) battery_features: Option<Vec<BatteryFeature>>,
     pub(crate) placement: Option<Placement>,
+    /// Moving on their own for the same reason as the pack.
     pub(crate) ports: Option<Vec<PortState>>,
     pub(crate) charge_limit: Option<u8>,
+    /// Without it the charge speed submenu stays out: a fraction has no rate
+    /// to show or to send.
     pub(crate) charge_speeds: Option<ChargeSpeeds>,
     pub(crate) charge_current_limit: Option<ChargeCurrentLimit>,
+    /// None until the first read, which a machine with no panel to switch
+    /// never makes.
     pub(crate) touchscreen: Option<bool>,
 }
 
@@ -378,6 +368,27 @@ impl TrayValues {
             && charge_speeds.is_none()
             && charge_current_limit.is_none()
             && touchscreen.is_none()
+    }
+
+    fn merge(&mut self, incoming: Self) {
+        let Self {
+            battery,
+            battery_features,
+            placement,
+            ports,
+            charge_limit,
+            charge_speeds,
+            charge_current_limit,
+            touchscreen,
+        } = incoming;
+        self.battery = battery.or(self.battery);
+        self.battery_features = battery_features.or(self.battery_features.take());
+        self.placement = placement.or(self.placement);
+        self.ports = ports.or(self.ports.take());
+        self.charge_limit = charge_limit.or(self.charge_limit);
+        self.charge_speeds = charge_speeds.or(self.charge_speeds);
+        self.charge_current_limit = charge_current_limit.or(self.charge_current_limit);
+        self.touchscreen = touchscreen.or(self.touchscreen);
     }
 
     /// What the board offers: what each detected control has to say about
@@ -423,16 +434,7 @@ pub(crate) fn tray_push(handle: &ksni::blocking::Handle<TrayIcon>, values: TrayV
     if values.is_empty() {
         return;
     }
-    handle.update(move |tray| {
-        tray.battery = values.battery.or(tray.battery);
-        tray.battery_features = values.battery_features.or(tray.battery_features.take());
-        tray.placement = values.placement.unwrap_or(tray.placement);
-        tray.ports = values.ports.or(tray.ports.take());
-        tray.charge_limit = values.charge_limit.or(tray.charge_limit);
-        tray.charge_speeds = values.charge_speeds.or(tray.charge_speeds);
-        tray.charge_current_limit = values.charge_current_limit.or(tray.charge_current_limit);
-        tray.touchscreen = values.touchscreen.or(tray.touchscreen);
-    });
+    handle.update(move |tray| tray.values.merge(values));
 }
 
 /// Reads the values the menu renders from. The tray keeps its own copies
