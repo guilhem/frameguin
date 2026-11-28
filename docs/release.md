@@ -74,16 +74,12 @@ still installs the previous release.
 
 ## Homebrew tap
 
-Create the public `valeronm/homebrew-frameguin` repository with an initial
-commit. Set the `TAP_GITHUB_TOKEN` Actions secret in `valeronm/frameguin` to a
-token with Contents read/write access to the tap. Its default branch must
-allow the token to push.
-
 Publishing a stable GitHub release triggers the Homebrew workflow. GoReleaser
 uses the release tag for the version and hashes the uploaded x86_64 Linux
-tarball. The workflow writes the resulting cask to `Casks/frameguin.rb` in the
-tap only when the release is GitHub's latest. The first stable release with
-this workflow in its tag makes the Homebrew install command available.
+tarball. Frameguin's own repository serves as the tap. When the release is
+GitHub's latest, the workflow commits `Casks/frameguin.rb` to the default
+branch using GitHub Actions' built-in token. The branch must allow that push.
+The first stable release tagged with this workflow enables Homebrew installs.
 
 ## Writing the release notes
 

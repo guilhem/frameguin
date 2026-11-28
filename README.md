@@ -89,7 +89,7 @@ The prebuilt release is for x86_64 Linux. On other architectures, build from sou
 With Homebrew 7 or newer and the system dependencies above installed, run:
 
 ```sh
-brew tap valeronm/frameguin
+brew tap valeronm/frameguin https://github.com/valeronm/frameguin
 brew trust --cask valeronm/frameguin/frameguin
 brew install --cask valeronm/frameguin/frameguin
 ```
