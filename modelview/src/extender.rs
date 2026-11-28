@@ -148,6 +148,7 @@ mod tests {
     use frameguin_contract::{ExtenderStage, ExtenderState};
     use frameguin_model::control::battery::NO_CHARGE_LIMIT;
     use frameguin_model::control::battery::extender::STAGES;
+    use frameguin_model::fixtures::{FIRST_STAGE, SECOND_STAGE};
 
     use super::{Words, effect, next, stage_subtitle, stage_title, stage_value, summary};
 
@@ -161,22 +162,9 @@ mod tests {
         held: None,
     };
 
-    const FIRST: ExtenderState = ExtenderState {
-        stage: ExtenderStage::First,
-        first_stage_seconds: None,
-        held: Some((90, 95)),
-        ..COUNTING
-    };
-
-    const SECOND: ExtenderState = ExtenderState {
-        stage: ExtenderStage::Second,
-        held: Some((85, 87)),
-        ..FIRST
-    };
-
     const SECOND_AT_THE_LIMIT: ExtenderState = ExtenderState {
         held: Some((65, 70)),
-        ..SECOND
+        ..SECOND_STAGE
     };
 
     const OFF: ExtenderState = ExtenderState {
@@ -193,7 +181,7 @@ mod tests {
 
     #[test]
     fn the_summary_adds_the_effect_of_a_stage_in_force() {
-        assert_eq!(summary(SECOND, NO_CHARGE_LIMIT), "Stage 2 · 85–87%");
+        assert_eq!(summary(SECOND_STAGE, NO_CHARGE_LIMIT), "Stage 2 · 85–87%");
         assert_eq!(summary(SECOND_AT_THE_LIMIT, 70), "Stage 2 · no effect");
         assert_eq!(summary(COUNTING, NO_CHARGE_LIMIT), "Not started");
         assert_eq!(summary(OFF, NO_CHARGE_LIMIT), "Off");
@@ -212,7 +200,7 @@ mod tests {
     #[test]
     fn a_stage_in_effect_names_the_window_it_holds() {
         assert_eq!(
-            effect(SECOND, NO_CHARGE_LIMIT),
+            effect(SECOND_STAGE, NO_CHARGE_LIMIT),
             words("Holds the battery at 85–87%", None)
         );
     }
@@ -241,7 +229,7 @@ mod tests {
             Some(words("Stage 1 in 3 days 4 h", reset))
         );
         assert_eq!(
-            next(FIRST, Some(true)),
+            next(FIRST_STAGE, Some(true)),
             Some(words("Stage 2 within 2 days", reset))
         );
         assert_eq!(next(OFF, Some(true)), None);
@@ -251,7 +239,7 @@ mod tests {
     fn a_reset_counting_down_shows_its_time_left_over_the_setting() {
         let unplugged = ExtenderState {
             reset_seconds: Some(12 * 60 + 30),
-            ..SECOND
+            ..SECOND_STAGE
         };
         assert_eq!(
             next(unplugged, Some(false)),
@@ -282,11 +270,11 @@ mod tests {
     #[test]
     fn a_reset_with_no_battery_reading_names_only_the_setting() {
         assert_eq!(
-            next(SECOND, None),
+            next(SECOND_STAGE, None),
             Some(words("Resets after 30 min off the charger", None))
         );
         assert_eq!(
-            next(FIRST, None),
+            next(FIRST_STAGE, None),
             Some(words(
                 "Stage 2 within 2 days",
                 Some("Resets after 30 min off the charger")
@@ -321,7 +309,7 @@ mod tests {
     fn a_reset_with_none_pending_off_the_charger_names_the_charger_first() {
         let spent = ExtenderState {
             reset_seconds: None,
-            ..SECOND
+            ..SECOND_STAGE
         };
         assert_eq!(
             next(spent, Some(false)),
@@ -346,7 +334,7 @@ mod tests {
             next(
                 ExtenderState {
                     reset_seconds: None,
-                    ..FIRST
+                    ..FIRST_STAGE
                 },
                 Some(false)
             ),

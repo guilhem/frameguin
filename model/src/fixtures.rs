@@ -5,9 +5,10 @@ use std::num::NonZeroU32;
 
 use crate::control::battery::ChargeSpeeds;
 use frameguin_contract::{
-    BatteryState, Cable, CableKind, CableLatency, CableRating, CableSpeed, CcPolarity,
-    ChargeCurrentLimit, ChargeFlow, DataRole, Epr, PassiveLatency, PdContract, PortMask,
-    PortPartner, PortReading, PortRegisters, PortState, PowerRole, SupplyKind,
+    Attached, BatteryState, Cable, CableKind, CableLatency, CableRating, CableSpeed, CcPolarity,
+    ChargeCurrentLimit, ChargeFlow, DataRole, Epr, ExtenderStage, ExtenderState, PassiveLatency,
+    PdContract, PortMask, PortPartner, PortReading, PortRegisters, PortState, PowerRole,
+    SupplyKind, UsbSpeed,
 };
 
 /// A 4640 mAh pack, the Laptop 13's.
@@ -125,5 +126,41 @@ pub fn reading(index: u8) -> PortReading {
         cc: CcPolarity::Cc1,
         epr: Epr::Unsupported,
         registers: None,
+    }
+}
+
+/// An extender in its second stage, holding the pack between 85 and 87%.
+pub const SECOND_STAGE: ExtenderState = ExtenderState {
+    enabled: true,
+    stage: ExtenderStage::Second,
+    trigger_days: 5,
+    first_stage_seconds: None,
+    reset_minutes: 30,
+    reset_seconds: Some(30 * 60),
+    held: Some((85, 87)),
+};
+
+/// The same extender in its first stage, holding between 90 and 95%.
+pub const FIRST_STAGE: ExtenderState = ExtenderState {
+    stage: ExtenderStage::First,
+    held: Some((90, 95)),
+    ..SECOND_STAGE
+};
+
+/// A Framework expansion card announcing `product`, on the chipset's
+/// controller.
+#[must_use]
+pub fn card(product: &str) -> Attached {
+    Attached {
+        controller: "0000:00:14.0".to_owned(),
+        root_port: 5,
+        vendor_id: 0x32ac,
+        product_id: 0x0002,
+        manufacturer: "Framework".to_owned(),
+        product: product.to_owned(),
+        speed: UsbSpeed::Full,
+        firmware: String::new(),
+        network: Vec::new(),
+        storage: Vec::new(),
     }
 }

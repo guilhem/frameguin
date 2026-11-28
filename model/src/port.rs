@@ -247,10 +247,11 @@ impl Placement {
 #[cfg(test)]
 mod tests {
     use super::{Depth, Placement, Position};
+    use crate::fixtures::card;
 
     use frameguin_contract::Platform::Laptop13AmdAi300 as SIDED;
     use frameguin_contract::Platform::Laptop13ProUltra3 as MEASURED;
-    use frameguin_contract::{Attached, Platform, UsbSpeed};
+    use frameguin_contract::{Attached, Platform};
 
     fn products(placement: Placement, index: u8, devices: &[Attached]) -> Vec<&str> {
         placement
@@ -308,14 +309,7 @@ mod tests {
         Attached {
             controller: controller.to_owned(),
             root_port,
-            vendor_id: 0x32ac,
-            product_id: 0x0002,
-            manufacturer: "Framework".to_owned(),
-            product: product.to_owned(),
-            speed: UsbSpeed::Full,
-            firmware: String::new(),
-            network: Vec::new(),
-            storage: Vec::new(),
+            ..card(product)
         }
     }
 

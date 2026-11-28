@@ -52,7 +52,9 @@ pub fn capacity_label(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use frameguin_contract::{Attached, LinkState, NetworkLink, UsbSpeed};
+    use frameguin_contract::{LinkState, NetworkLink, UsbSpeed};
+
+    use frameguin_model::fixtures::card;
 
     use super::{device_name, network_label, speed_label};
 
@@ -83,32 +85,17 @@ mod tests {
         assert_eq!(network_label(&link(LinkState::Down, 0)), "Switched off");
     }
 
-    fn device(product: &str) -> Attached {
-        Attached {
-            controller: "0000:00:14.0".to_owned(),
-            root_port: 5,
-            vendor_id: 0x04c5,
-            product_id: 0x2028,
-            manufacturer: "iODD".to_owned(),
-            product: product.to_owned(),
-            speed: UsbSpeed::Super,
-            firmware: String::new(),
-            network: Vec::new(),
-            storage: Vec::new(),
-        }
-    }
-
     #[test]
     fn a_device_is_named_by_what_it_announces() {
         assert_eq!(
-            device_name(&device("HDMI Expansion Card")),
+            device_name(&card("HDMI Expansion Card")),
             "HDMI Expansion Card"
         );
     }
 
     #[test]
     fn a_device_announcing_no_name_is_named_by_its_ids() {
-        assert_eq!(device_name(&device("  ")), "USB device 04c5:2028");
+        assert_eq!(device_name(&card("  ")), "USB device 32ac:0002");
     }
 
     #[test]

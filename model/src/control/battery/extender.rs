@@ -119,27 +119,12 @@ mod tests {
 
     use super::{Effect, STAGES};
     use crate::control::battery::NO_CHARGE_LIMIT;
-
-    const SECOND: ExtenderState = ExtenderState {
-        enabled: true,
-        stage: ExtenderStage::Second,
-        trigger_days: 5,
-        first_stage_seconds: None,
-        reset_minutes: 30,
-        reset_seconds: Some(30 * 60),
-        held: Some((85, 87)),
-    };
-
-    const FIRST: ExtenderState = ExtenderState {
-        stage: ExtenderStage::First,
-        held: Some((90, 95)),
-        ..SECOND
-    };
+    use crate::fixtures::{FIRST_STAGE, SECOND_STAGE};
 
     const NOT_STARTED: ExtenderState = ExtenderState {
         stage: ExtenderStage::Inactive,
         held: None,
-        ..SECOND
+        ..SECOND_STAGE
     };
 
     const OFF: ExtenderState = ExtenderState {
@@ -157,11 +142,14 @@ mod tests {
 
     #[test]
     fn a_window_the_charge_limit_would_not_hold_is_the_extenders() {
-        assert_eq!(Effect::of(FIRST, NO_CHARGE_LIMIT), Effect::Holds((90, 95)));
-        assert_eq!(Effect::of(SECOND, 95), Effect::Holds((85, 87)));
+        assert_eq!(
+            Effect::of(FIRST_STAGE, NO_CHARGE_LIMIT),
+            Effect::Holds((90, 95))
+        );
+        assert_eq!(Effect::of(SECOND_STAGE, 95), Effect::Holds((85, 87)));
         let just_above = ExtenderState {
             held: Some((83, 87)),
-            ..SECOND
+            ..SECOND_STAGE
         };
         assert_eq!(Effect::of(just_above, 88), Effect::Holds((83, 87)));
     }
@@ -184,12 +172,12 @@ mod tests {
     fn a_stage_holding_the_charge_limits_own_window_is_covered() {
         let at_the_limit = ExtenderState {
             held: Some((65, 70)),
-            ..SECOND
+            ..SECOND_STAGE
         };
         assert_eq!(Effect::of(at_the_limit, 70), Effect::Covered);
         let at_its_top = ExtenderState {
             held: Some((90, 95)),
-            ..FIRST
+            ..FIRST_STAGE
         };
         assert_eq!(Effect::of(at_its_top, 95), Effect::Covered);
     }

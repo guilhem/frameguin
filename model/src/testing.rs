@@ -10,8 +10,9 @@ use frameguin_contract::{
     PortsControl, PowerLedControl, PowerLedLevel, PrivacyState, PrivacySwitchesControl, Sensor,
     SensorReading, Temperature, ThermalControl, ThermalFeature, ThermalLayout, ThermalState,
     Thresholds, Throttle, ThrottleSource, TouchpadControl, TouchscreenControl, UsbControl,
-    UsbSpeed,
 };
+
+use crate::fixtures::card;
 
 pub(crate) use crate::fixtures::{CAPACITY, NOMINAL_MILLIVOLTS, cap, port, reading, state};
 
@@ -262,18 +263,7 @@ impl PrivacySwitchesControl for Machine {
 
 impl UsbControl for Machine {
     async fn attached(&self) -> DeviceResult<Vec<Attached>> {
-        self.usb.read(vec![Attached {
-            controller: "0000:00:14.0".to_owned(),
-            root_port: 5,
-            vendor_id: 0x32ac,
-            product_id: 0x0002,
-            manufacturer: "Framework".to_owned(),
-            product: "HDMI Expansion Card".to_owned(),
-            speed: UsbSpeed::Full,
-            firmware: String::new(),
-            network: Vec::new(),
-            storage: Vec::new(),
-        }])
+        self.usb.read(vec![card("HDMI Expansion Card")])
     }
 }
 
