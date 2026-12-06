@@ -5,12 +5,14 @@
 
 mod about;
 mod autostart;
+mod charge_prompt;
 mod daemon;
 mod dangerous;
 mod failure;
 mod mapped;
 mod reading;
 mod report;
+mod search;
 mod synced;
 mod tray;
 mod window;
@@ -28,16 +30,14 @@ use crate::daemon::Daemon;
 use crate::dangerous::Dangerous;
 use crate::failure::Notifier;
 use crate::reading::Feed;
-use crate::report::status::{self, Target};
+use crate::report::status::Target;
 use crate::tray::{TrayEvent, TrayIcon, refresh_tray};
-use crate::window::{Sink, Ui, build_window};
+use crate::window::{Sink, TabKind, Ui, build_window};
 
 const APP_ID: &str = "io.github.valeronm.Frameguin";
 const APP_NAME: &str = "Frameguin";
 
-/// Window and tray state shared between activation and tray events. The
-/// window is built on first use, so a service-mode start (autostart) costs
-/// only the tray icon.
+/// Window and tray state shared by GUI and tray activation.
 struct AppState {
     window: RefCell<Option<(adw::ApplicationWindow, Rc<Ui>)>>,
     tray: RefCell<Option<ksni::blocking::Handle<TrayIcon>>>,
@@ -83,9 +83,20 @@ impl AppState {
     }
 }
 
+// GNOME grants focus to a newly mapped window when the caller provides no token.
+fn prepare_to_present(window: &gtk4::Window) {
+    window.unminimize();
+    if window.is_visible() && !window.is_active() {
+        window.set_visible(false);
+    }
+}
+
 fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
     use ksni::blocking::TrayMethods;
 
+    if state.tray.borrow().is_some() {
+        return;
+    }
     let (tx, rx) = async_channel::unbounded();
     let handle = match TrayIcon::new(tx).spawn() {
         Ok(handle) => handle,
@@ -95,6 +106,10 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
         }
     };
     *state.tray.borrow_mut() = Some(handle.clone());
+    if let Some((window, ui)) = state.window.borrow().as_ref() {
+        window.set_hide_on_close(true);
+        ui.set_tray(Some(handle.clone()));
+    }
 
     let hold = app.hold();
     let app = app.clone();
@@ -109,13 +124,16 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
             // The sink is resolved once, so the fallback is stated in one
             // place however many presets the menu grows.
             let shown = state.shown_ui();
-            let sink = shown.as_deref().map_or(
-                Sink::Tray {
-                    handle: &handle,
-                    notifier: &notifier,
-                },
-                Sink::Window,
-            );
+            let sink = |action| {
+                shown.as_deref().map_or(
+                    Sink::Tray {
+                        handle: &handle,
+                        notifier: &notifier,
+                        action,
+                    },
+                    Sink::Window,
+                )
+            };
             // The controls are asked for per write rather than held from
             // startup, and only by the arms that write: `Daemon` keeps them
             // once it has them, so a write costs a borrow and no handshake —
@@ -124,16 +142,7 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
             match event {
                 TrayEvent::Show => {
                     let window = state.window_for(&app).0;
-                    window.unminimize();
-                    // A tray event has no activation token, so raising an
-                    // already-mapped window is denied by Wayland focus-
-                    // stealing prevention. Remapping sidesteps that: a
-                    // freshly mapped window is granted focus by the
-                    // compositor's new-window policy. Costs the remembered
-                    // window position, which Wayland doesn't keep anyway.
-                    if window.is_visible() && !window.is_active() {
-                        window.set_visible(false);
-                    }
+                    prepare_to_present(window.upcast_ref());
                     window.present();
                 }
                 // Tray presets call the shared write rather than writing by
@@ -144,7 +153,7 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
                         && let Some(control) = &controls.battery
                     {
                         window::battery::apply_charge_limit(
-                            sink,
+                            sink("app.power"),
                             control,
                             percent,
                             Custom::Rederive,
@@ -157,29 +166,67 @@ fn setup_tray(app: &adw::Application, state: Rc<AppState>) {
                     if let Ok(controls) = state.daemon.controls().await
                         && let Some(control) = &controls.battery
                     {
-                        window::battery::apply_charge_speed(sink, control, limit, Custom::Rederive)
-                            .await;
+                        window::battery::apply_charge_speed(
+                            sink("app.power"),
+                            control,
+                            limit,
+                            Custom::Rederive,
+                        )
+                        .await;
                     }
                 }
                 TrayEvent::SetTouchscreen(enabled) => {
                     if let Ok(controls) = state.daemon.controls().await
                         && let Some(control) = &controls.touchscreen
                     {
-                        window::touchscreen::apply(sink, control, enabled).await;
+                        window::touchscreen::apply(sink("app.input"), control, enabled).await;
                     }
                 }
-                TrayEvent::ShowBattery => app
-                    .activate_action(status::ACTION, Some(&status::target(Some(Target::Battery)))),
-                TrayEvent::ShowCharger => app
-                    .activate_action(status::ACTION, Some(&status::target(Some(Target::Charger)))),
+                TrayEvent::ShowBattery => app.activate_action(search::BATTERY, None),
+                TrayEvent::ShowCharger => app.activate_action(search::CHARGER, None),
                 TrayEvent::Quit => app.quit(),
+                TrayEvent::Stopped => break,
+            }
+        }
+        state.tray.borrow_mut().take();
+        let main = state.window.borrow().clone();
+        if let Some((window, ui)) = main {
+            ui.set_tray(None);
+            window.set_hide_on_close(false);
+            if !window.is_visible() {
+                window.close();
             }
         }
     });
 }
 
-fn main() -> glib::ExitCode {
-    let app = adw::Application::builder().application_id(APP_ID).build();
+fn command_options(app: &adw::Application) {
+    app.add_main_option(
+        "desktop-service",
+        glib::Char::from(0),
+        glib::OptionFlags::HIDDEN,
+        glib::OptionArg::None,
+        "Export desktop actions and search results on the session bus",
+        None,
+    );
+    for (flag, help) in [
+        (search::CHARGER, "Open the USB-C charger report"),
+        (search::BATTERY, "Open the battery report"),
+        ("tray", "Start only the tray icon"),
+        (
+            "charge-watch",
+            "Watch for a charger if charging notifications are enabled",
+        ),
+    ] {
+        app.add_main_option(
+            flag,
+            glib::Char::from(0),
+            glib::OptionFlags::NONE,
+            glib::OptionArg::None,
+            help,
+            None,
+        );
+    }
 
     app.add_main_option(
         "version",
@@ -199,7 +246,10 @@ fn main() -> glib::ExitCode {
         "Print a hardware report",
         None,
     );
-    app.connect_handle_local_options(|_, options| {
+    app.connect_handle_local_options(|app, options| {
+        if options.contains("desktop-service") {
+            app.set_flags(app.flags() | gio::ApplicationFlags::IS_SERVICE);
+        }
         let report = if options.contains("version") {
             format!("frameguin {}\n", frameguin_wire::version())
         } else if options.contains("debug-info") {
@@ -210,11 +260,17 @@ fn main() -> glib::ExitCode {
         print!("{report}");
         ControlFlow::Break(glib::ExitCode::SUCCESS)
     });
+}
+
+fn main() -> glib::ExitCode {
+    let app = search::application();
+    command_options(&app);
 
     // Built before the actions rather than beside the handlers below: the
     // reports' actions need the daemon handle, the feed and the
     // dangerous-actions switch it holds.
     let state = Rc::new(AppState::new());
+    charge_prompt::register(&app, &state.daemon);
 
     app.add_action_entries(report::actions(
         &state.daemon,
@@ -222,6 +278,8 @@ fn main() -> glib::ExitCode {
         &state.dangerous,
     ));
     app.add_action_entries([
+        search::report_action(search::CHARGER, Target::Charger),
+        search::report_action(search::BATTERY, Target::Battery),
         gio::ActionEntry::builder("about")
             .activate(|app: &adw::Application, _, _| about::show(app.active_window().as_ref()))
             .build(),
@@ -229,16 +287,64 @@ fn main() -> glib::ExitCode {
             .activate(|app: &adw::Application, _, _| app.quit())
             .build(),
     ]);
+    for (action, tab) in [("power", TabKind::Power), ("input", TabKind::Input)] {
+        let state = state.clone();
+        app.add_action_entries([gio::ActionEntry::builder(action)
+            .activate(move |app: &adw::Application, _, _| {
+                let (window, ui) = state.window_for(app);
+                ui.show_tab(tab);
+                window.present();
+            })
+            .build()]);
+    }
 
-    // Autostart launches with GIO's built-in --gapplication-service, which
-    // registers the primary instance without emitting activate — so login
-    // brings up only the tray; the first Show or plain launch builds the
-    // window.
-    let startup_state = state.clone();
-    app.connect_startup(move |app| {
-        report::status::style();
-        setup_tray(app, startup_state.clone());
+    app.connect_startup(|_| report::status::style());
+    let command_state = state.clone();
+    app.connect_command_line(move |app, command| {
+        if command.arguments().len() > 1 {
+            eprintln!("Frameguin does not take positional arguments.");
+            return glib::ExitCode::FAILURE;
+        }
+        let options = command.options_dict();
+        let charge_watch = options.contains("charge-watch");
+        if charge_watch {
+            app.activate_action(charge_prompt::WATCH, None);
+        }
+        if options.contains("tray") {
+            autostart::migrate();
+            setup_tray(app, command_state.clone());
+        } else if let Some(action) = [search::CHARGER, search::BATTERY]
+            .into_iter()
+            .find(|name| options.contains(name))
+        {
+            app.activate_action(action, None);
+        } else if !charge_watch {
+            app.activate();
+        }
+        glib::ExitCode::SUCCESS
     });
-    app.connect_activate(move |app| state.window_for(app).0.present());
-    app.run()
+    let removed_state = state.clone();
+    app.connect_window_removed(move |_, removed| {
+        let mut slot = removed_state.window.borrow_mut();
+        if slot
+            .as_ref()
+            .is_some_and(|(window, _)| window.upcast_ref::<gtk4::Window>() == removed)
+        {
+            slot.take();
+        }
+    });
+    app.connect_activate(move |app| {
+        autostart::migrate();
+        app.activate_action(charge_prompt::WATCH, None);
+        setup_tray(app, state.clone());
+        state.window_for(app).0.present();
+    });
+    let mut args: Vec<_> = std::env::args().collect();
+    // The old generated login entry used GIO's service flag for tray-only startup.
+    if let [_, flag] = args.as_mut_slice()
+        && flag == "--gapplication-service"
+    {
+        *flag = "--tray".into();
+    }
+    app.run_with_args(&args)
 }

@@ -7,3 +7,16 @@ Icon=io.github.valeronm.Frameguin
 Categories=Settings;HardwareSettings;
 Keywords=Framework;battery;charge;current;rate;power;button;fingerprint;led;touchpad;haptic;touchscreen;touch;display;laptop;
 Terminal=false
+DBusActivatable=true
+X-GNOME-UsesNotifications=true
+Actions=charger;battery;
+
+[Desktop Action charger]
+Name=View USB-C Charger
+Name[fr]=Voir le chargeur USB-C
+Exec=frameguin --charger
+
+[Desktop Action battery]
+Name=View Battery
+Name[fr]=Voir la batterie
+Exec=frameguin --battery

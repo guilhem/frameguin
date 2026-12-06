@@ -353,6 +353,31 @@ Registers read, all plain word reads:
 - Consequence of no readback: the device holds a `Mirror` of the last
   accepted write, with the lifetime of the EC that took it.
 
+### Proposed EC interface for one charging session
+
+The EC could own the lifetime of a temporary charge policy. It would retain
+the ordinary settings and apply the temporary values only while the same
+external-power session remains active. A session starts when external power
+becomes available and ends when all external power is lost. The EC observes
+that transition even while the host is asleep or off.
+
+| Operation | Suggested behavior |
+|---|---|
+| Read charge policy | Return a power-session token, supported fields, ordinary limits, current policy limits, and whether a temporary policy is active. Reads must leave charging state untouched. |
+| Apply temporary policy | Take the current token and optional ceiling in percent and current cap in mA. Omission inherits the ordinary value. Treat an explicitly uncapped current as a separate value. Validate both fields before applying either. Reject a stale token or missing external power. |
+| Clear temporary policy | Clear the overlay for the supplied session and immediately resume the ordinary policy. Repeating the clear for the same session succeeds. |
+
+Store the overlay in volatile EC state and clear it automatically on loss of
+external power or EC reset. Report any additional limit imposed by the pack,
+thermal management or Battery Extender separately from the requested policy.
+The host can discover support through the host-command version mask.
+
+The smallest useful firmware change would make the existing percentage
+override expire when external power is lost and make reads side-effect-free.
+Expose whether the override is active so the host can report the correct
+state. Adding current-cap readback and allowing that cap in the overlay
+would also remove the host's need to reconstruct the previous charge speed.
+
 ## Battery extender
 
 Framework's own addition beside the charge limit, in `battery_extender.c`.

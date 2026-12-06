@@ -49,9 +49,9 @@ The other windows report on the machine:
 </p>
 
 The tray menu holds what changes several times a day: the charger and
-battery, the charge limit and speed, and the touchscreen. Closing the window
-hides it to the tray; **Quit**, in the main menu or the tray, exits. **Start
-at login**, in Preferences, brings up the tray icon only.
+battery, the charge limit and speed, and the touchscreen. When the tray is
+available, closing the window hides it there. **Quit** exits the app, and
+**Start at login** opens the tray icon on its own.
 
 <p align="center">
   <img src="docs/screenshots/tray.png" alt="The Frameguin tray menu: the charger and battery, the charge limit and charge speed, and the touchscreen" width="280">
@@ -64,6 +64,30 @@ and at restart. **Restore settings**, in Preferences, reapplies the charge
 limit, the charge speed, the power button LED's level and the touchscreen
 after a restart or a resume. Either LED switched off lights again at restart
 regardless.
+
+### Use Frameguin from GNOME
+
+Press **Super** and search for **USB-C charger**, **Battery**, or **Framework
+hardware** to open that view directly. The charger view shows which port
+powers the laptop and the power it negotiated. If app search results are
+disabled, right-click Frameguin in the app grid and choose **View USB-C
+Charger** or **View Battery**.
+
+On GNOME Shell 50 and 51, the optional **Frameguin Touchscreen** extension
+adds a toggle to Quick Settings on supported Framework models. After installing
+Frameguin, sign out and back in so GNOME discovers the extension. Then enable
+it in Extensions or run:
+
+```sh
+gnome-extensions enable frameguin@valeronm.github.io
+```
+
+### Show charging settings when you plug in
+
+In Preferences, enable **Offer charge settings when plugged in** to get
+a notification with **Open Charging Settings**. It opens the **Power** tab,
+where you can change the charge limit and speed offered by your hardware.
+The notification requires UPower and can appear with the main window closed.
 
 ## Install
 
@@ -79,8 +103,8 @@ Frameguin needs:
 - **A tray implementation, for the tray icon only.** KDE and Xfce have one
   natively; stock GNOME needs the
   [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/)
-  (preinstalled on Ubuntu). Without it there is no tray menu, and **Start at
-  login** leaves nothing visible.
+  (preinstalled on Ubuntu). Closing the last Frameguin window exits
+  the app when neither the tray nor charging notifications are active.
 
 Both ways install a prebuilt release, built for x86_64 only; on other
 architectures, build from source. With the install script:

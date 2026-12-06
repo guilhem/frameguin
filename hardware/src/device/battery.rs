@@ -42,6 +42,7 @@ impl Battery {
     /// probed by the getter's own read — the only probe here that reaches
     /// the pack rather than the EC, and what it answers for is the I2C
     /// passthrough working, which nothing about a readable block promises.
+    /// The ceiling and current cap are detected from command support.
     /// The current cap needs the command and the pack both: a limit is only
     /// ever expressed as a share of what the pack asks for, and the pack is
     /// what this device's presence already vouches for. The extender is
@@ -57,7 +58,7 @@ impl Battery {
         if pack.condition().is_some() {
             features.push(BatteryFeature::Condition);
         }
-        if charger.charge_limit().is_ok() {
+        if charger.charge_limit_supported() {
             features.push(BatteryFeature::ChargeLimit);
         }
         if charger.charge_current_limit_supported() {
@@ -283,6 +284,7 @@ mod tests {
     fn the_features_are_what_each_probe_answered() {
         let store = Arc::new(Memory::default());
         let full = over(&FULL, &store);
+        assert_eq!(*full.ec.limit_reads.lock().unwrap(), 0);
         assert_eq!(
             ready(full.battery.features()),
             Ok(vec![

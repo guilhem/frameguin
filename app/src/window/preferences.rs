@@ -11,7 +11,7 @@ use gtk4::gio;
 use super::Ui;
 use crate::dangerous::Dangerous;
 use crate::synced::{connect_switch, show_switch};
-use crate::{autostart, failure};
+use crate::{autostart, charge_prompt, failure};
 
 pub(super) const ACTION: &str = "preferences";
 
@@ -26,6 +26,7 @@ fn setting(row: &adw::SwitchRow) -> String {
 pub(super) struct Group {
     dialog: adw::PreferencesDialog,
     autostart: adw::SwitchRow,
+    charge_prompt: adw::SwitchRow,
     /// The daemon's restore switch, which is no control: it belongs to no
     /// device and is set through the root interface.
     restore: adw::SwitchRow,
@@ -44,8 +45,14 @@ impl Group {
             .subtitle("Put back what was set here after a restart or a resume")
             .sensitive(false)
             .build();
+        let charge_prompt = adw::SwitchRow::builder()
+            .title("Offer charge settings when plugged in")
+            .subtitle("Show a notification with a shortcut to charging settings")
+            .active(autostart::charge_entry_path().exists())
+            .build();
         let group = adw::PreferencesGroup::new();
         group.add(&autostart_row);
+        group.add(&charge_prompt);
         group.add(&restore);
         let dangerous = adw::SwitchRow::builder()
             .title("Allow potentially dangerous actions")
@@ -62,9 +69,14 @@ impl Group {
         Self {
             dialog,
             autostart: autostart_row,
+            charge_prompt,
             restore,
             dangerous,
         }
+    }
+
+    pub(super) fn set_tray_available(&self, available: bool) {
+        show_tray_availability(&self.autostart, available);
     }
 
     /// Where a row's failure is told: the dialog is drawn over the window's
@@ -91,9 +103,32 @@ impl Group {
         app.set_accels_for_action(&format!("win.{ACTION}"), &["<Control>comma"]);
 
         let dialog = self.dialog.clone();
+        let window = window.downgrade();
         self.autostart.connect_active_notify(move |row| {
             if let Err(e) = autostart::set(row.is_active()) {
                 dialog.add_toast(failure::toast(&setting(row), e));
+            } else if let Some(window) = window.upgrade() {
+                show_tray_availability(row, window.hides_on_close());
+            }
+        });
+
+        let dialog = self.dialog.clone();
+        let app = app.downgrade();
+        self.charge_prompt.connect_active_notify(move |row| {
+            let enabled = row.is_active();
+            if enabled == autostart::charge_entry_path().exists() {
+                return;
+            }
+            match autostart::set_charge_watch(enabled) {
+                Ok(()) => {
+                    if let Some(app) = app.upgrade() {
+                        app.activate_action(charge_prompt::WATCH, None);
+                    }
+                }
+                Err(e) => {
+                    dialog.add_toast(failure::toast(&setting(row), e));
+                    row.set_active(autostart::charge_entry_path().exists());
+                }
             }
         });
 
@@ -142,4 +177,13 @@ impl Group {
             },
         );
     }
+}
+
+fn show_tray_availability(row: &adw::SwitchRow, available: bool) {
+    row.set_subtitle(if available {
+        "Show only the tray icon until opened"
+    } else {
+        "A system tray is required for tray-only startup"
+    });
+    row.set_sensitive(available || row.is_active());
 }

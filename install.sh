@@ -34,6 +34,7 @@ built="$src/target/release"
 [ -x "$built/frameguin" ] || built="$src"
 
 data="$src/data"
+extension="frameguin@valeronm.github.io"
 # Rendered outside the build tree so a sudo run leaves no root-owned files in it.
 rendered="$(mktemp -d)"
 trap 'rm -rf "$rendered"' EXIT
@@ -49,14 +50,18 @@ files=(
     755 "$built/frameguin"                     "$prefix/bin/frameguin"
     644 "$data/$app_id.conf"                   "/etc/dbus-1/system.d/$app_id.conf"
     644 "$rendered/$app_id.service"            "/usr/share/dbus-1/system-services/$app_id.service"
+    644 "$rendered/frameguin-session.service"  "/usr/share/dbus-1/services/$app_id.service"
     # /etc, not /usr/lib: /usr/lib/systemd/system belongs to the package
     # manager.
     644 "$rendered/frameguin-daemon.service"   "/etc/systemd/system/frameguin-daemon.service"
     644 "$data/frameguin-restore.service"      "/etc/systemd/system/frameguin-restore.service"
     644 "$data/$app_id.policy"                 "/usr/share/polkit-1/actions/$app_id.policy"
     644 "$data/$app_id.desktop"                "/usr/share/applications/$app_id.desktop"
+    644 "$data/$app_id.search-provider.ini"    "/usr/share/gnome-shell/search-providers/$app_id.ini"
     644 "$data/icons/$app_id.svg"              "/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
     644 "$data/icons/$app_id-symbolic.svg"     "/usr/share/icons/hicolor/symbolic/apps/$app_id-symbolic.svg"
+    644 "$src/gnome-shell/metadata.json"       "/usr/share/gnome-shell/extensions/$extension/metadata.json"
+    644 "$src/gnome-shell/extension.js"        "/usr/share/gnome-shell/extensions/$extension/extension.js"
 )
 
 if [ "${1:-}" = "--uninstall" ]; then
@@ -70,11 +75,12 @@ if [ "${1:-}" = "--uninstall" ]; then
     for ((i = 0; i < ${#files[@]}; i += 3)); do
         rm -f "${files[i + 2]}"
     done
+    rmdir "/usr/share/gnome-shell/extensions/$extension" 2>/dev/null || true
     rm -rf /var/lib/frameguin
     systemctl daemon-reload
     gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
     echo "uninstalled. Per-user autostart entries remain; remove yours with:"
-    echo "  rm -f ~/.config/autostart/$app_id.desktop"
+    echo "  rm -f ~/.config/autostart/$app_id.desktop ~/.config/autostart/$app_id.charge.desktop"
     exit 0
 fi
 
@@ -125,10 +131,11 @@ if [ -n "$outdated" ]; then
     exit 1
 fi
 
-# *.in templates carry the daemon's absolute path.
+# *.in templates carry absolute paths for D-Bus and systemd activation.
 for tmpl in "$data"/*.in; do
     name="${tmpl##*/}"
-    sed "s|@LIBEXECDIR@|$prefix/libexec|g" "$tmpl" >"$rendered/${name%.in}"
+    sed -e "s|@LIBEXECDIR@|$prefix/libexec|g" -e "s|@BINDIR@|$prefix/bin|g" \
+        "$tmpl" >"$rendered/${name%.in}"
 done
 
 # install runs once per file, so a source found missing mid-loop leaves the
@@ -176,8 +183,8 @@ systemctl stop frameguin-daemon.service 2>/dev/null || true
 
 if [ -n "$app_was_running" ] && [ -n "${SUDO_USER:-}" ]; then
     if systemd-run --machine="$SUDO_USER@.host" --user --collect \
-        "$prefix/bin/frameguin" --gapplication-service >/dev/null 2>&1; then
-        echo "installed and restarted (tray)."
+        "$prefix/bin/frameguin" --tray --charge-watch >/dev/null 2>&1; then
+        echo "installed and restarted in the background."
         exit 0
     fi
     echo "note: could not restart the app; launch it from the app grid" >&2

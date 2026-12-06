@@ -108,7 +108,23 @@ fn build(
 
     let select = gio::SimpleAction::new(SELECT, Some(glib::VariantTy::STRING));
     let selecting = sidebar.clone();
-    select.connect_activate(move |_, parameter| selecting.select(targeted(parameter)));
+    let refresh = feed.clone();
+    select.connect_activate(move |_, parameter| {
+        let target = targeted(parameter);
+        if target == Some(Target::Charger)
+            && selecting.filled.get()
+            && let Some(split) = selecting.split.upgrade()
+        {
+            // A re-open can follow a cable move that the last poll hasn't seen.
+            selecting.pending.set(target);
+            let refresh = refresh.clone();
+            glib::spawn_future_local(async move {
+                let _ = refresh.fill(&split).await;
+            });
+        } else {
+            selecting.select(target);
+        }
+    });
     let actions = gio::SimpleActionGroup::new();
     actions.add_action(&select);
     window.insert_action_group(ACTION, Some(&actions));

@@ -28,8 +28,8 @@ use frameguin_modelview::port;
 use frameguin_modelview::ports::{
     DISPLAY_PORT, bus_track, cable_label, cable_type_label, carried, contract_type_label,
     data_role_label, display_port_label, measured_label, mismatch_label, out_of_range_label,
-    peak_label, power_limited_label, power_role_label, powered_from, refusal_label,
-    supply_kind_label, vconn_label,
+    peak_label, power_limited_label, power_role_label, refusal_label, supply_kind_label,
+    supply_summary, vconn_label,
 };
 use frameguin_modelview::track::Track;
 use frameguin_modelview::usb::{capacity_label, device_name, network_label, speed_label};
@@ -272,11 +272,9 @@ impl Section {
         }
         if let Some(shown) = &*self.shown.borrow() {
             shown.powering.set(powering);
-            shown
-                .row
-                .set_subtitle(&powered_from(ports, placement).unwrap_or_default());
+            shown.row.set_subtitle(&supply_summary(ports, placement));
         }
-        if !same {
+        if !same || sidebar.pending.get() == Some(Target::Charger) {
             sidebar.settle();
         }
     }
@@ -399,6 +397,11 @@ fn preferred(powering: Option<u8>, indices: &[u8]) -> Option<u8> {
 
 impl PortsPage {
     fn show(&self, ports: &[PortState], devices: &[Attached]) {
+        self.picker.group().set_description(
+            powering(ports)
+                .is_none()
+                .then_some("No USB-C port is supplying power"),
+        );
         self.picker.show(ports);
         let Some(page) = self.page.upgrade() else {
             return;

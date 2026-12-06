@@ -46,6 +46,7 @@ pub(crate) enum TrayEvent {
     /// arrives, rather than inverting whatever the app believes by then.
     SetTouchscreen(bool),
     Quit,
+    Stopped,
 }
 
 pub(crate) struct TrayIcon {
@@ -82,6 +83,11 @@ impl ksni::Tray for TrayIcon {
 
     fn activate(&mut self, _x: i32, _y: i32) {
         self.send(TrayEvent::Show);
+    }
+
+    fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
+        self.send(TrayEvent::Stopped);
+        false
     }
 
     /// The menu renders from values pushed in earlier, which the EC and other
