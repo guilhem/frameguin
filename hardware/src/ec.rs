@@ -133,6 +133,8 @@ pub(crate) const NO_CURRENT_LIMIT_MA: u32 = u32::MAX;
 /// What the battery's device needs of the charger: the ceiling, the current
 /// cap, and the extender that lowers where a charged pack is held.
 pub trait Charger: Send + Sync {
+    /// Probe the command without reading the current charge limit.
+    fn charge_limit_supported(&self) -> bool;
     fn charge_limit(&self) -> DeviceResult<u8>;
     fn set_charge_limit(&self, percent: u8) -> DeviceResult<()>;
     fn set_charge_current_limit(&self, limit: contract::ChargeCurrentLimit) -> DeviceResult<()>;
@@ -319,7 +321,7 @@ impl Ec {
         .unwrap_or_default()
     }
 
-    /// Whether a write-only command can be offered, asked of the firmware by
+    /// Whether a control command can be offered, asked of the firmware by
     /// `GET_CMD_VERSIONS`, which is side-effect-free and about the exact
     /// command a setter sends. An EC that won't answer is read as "no": a
     /// device settles its offer once per run, so offering on a silent read
@@ -615,6 +617,11 @@ impl Pack for Ec {
 }
 
 impl Charger for Ec {
+    fn charge_limit_supported(&self) -> bool {
+        // On Zephyr, reading the limit can cancel a firmware override.
+        self.offers(EcCommands::ChargeLimitControl, 0)
+    }
+
     /// The ceiling the EC holds. Its command answers with a floor as well,
     /// which nothing here sets or reports.
     fn charge_limit(&self) -> DeviceResult<u8> {

@@ -53,11 +53,12 @@ impl Notifier {
 
     /// A refused write, told from the tray: the desktop's notification, the
     /// one channel a session with no window has.
-    pub(crate) fn refused(&self, attempt: &str, error: &DeviceError) {
+    pub(crate) fn refused(&self, attempt: &str, error: &DeviceError, action: &str) {
         // An uninstalled build sends this into nothing: the shell delivers a
         // notification only for an app whose desktop file it can find.
         let notification = gio::Notification::new(&headline(attempt));
         notification.set_body(Some(&error.to_string()));
+        notification.set_default_action(action);
         self.app.send_notification(Some(REFUSAL), &notification);
         let app = self.app.clone();
         self.withdraw

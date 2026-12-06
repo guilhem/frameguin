@@ -1,0 +1,8 @@
+{
+  "uuid": "frameguin@valeronm.github.io",
+  "name": "Frameguin Touchscreen",
+  "description": "Toggle the Framework touchscreen from Quick Settings.",
+  "shell-version": ["50", "51"],
+  "session-modes": ["user"],
+  "url": "https://github.com/valeronm/frameguin"
+}

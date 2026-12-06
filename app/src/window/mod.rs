@@ -21,7 +21,7 @@ mod widgets;
 
 pub(crate) use widgets::add_css;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -60,7 +60,7 @@ pub(crate) struct Ui {
     touchpad: touchpad::Group,
     touchscreen: touchscreen::Group,
     preferences: preferences::Group,
-    tray: Option<ksni::blocking::Handle<TrayIcon>>,
+    tray: RefCell<Option<ksni::blocking::Handle<TrayIcon>>>,
     daemon: Rc<Daemon>,
     feed: Rc<Feed>,
     dangerous: Rc<Dangerous>,
@@ -76,8 +76,23 @@ impl Ui {
     }
 
     fn sync_tray(&self, values: TrayValues) {
-        if let Some(handle) = &self.tray {
+        if let Some(handle) = self.tray.borrow().as_ref() {
             tray_push(handle, values);
+        }
+    }
+
+    pub(crate) fn set_tray(&self, tray: Option<ksni::blocking::Handle<TrayIcon>>) {
+        self.preferences.set_tray_available(tray.is_some());
+        *self.tray.borrow_mut() = tray;
+    }
+
+    pub(crate) fn show_tab(&self, kind: TabKind) {
+        if let Some(tab) = self
+            .tabs
+            .iter()
+            .find(|tab| tab.kind == kind && tab.page.is_visible())
+        {
+            self.stack.set_visible_child(&tab.page.child());
         }
     }
 
@@ -273,6 +288,7 @@ pub(crate) enum Sink<'a> {
     Tray {
         handle: &'a ksni::blocking::Handle<TrayIcon>,
         notifier: &'a Notifier,
+        action: &'static str,
     },
 }
 
@@ -286,7 +302,9 @@ impl Sink<'_> {
     fn toast_error(&self, attempt: &str, error: impl Into<DeviceError>) {
         match self {
             Sink::Window(ui) => ui.toast_error(attempt, error),
-            Sink::Tray { notifier, .. } => notifier.refused(attempt, &error.into()),
+            Sink::Tray {
+                notifier, action, ..
+            } => notifier.refused(attempt, &error.into(), action),
         }
     }
 
@@ -307,8 +325,8 @@ struct Tab {
     groups: Vec<adw::PreferencesGroup>,
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum TabKind {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TabKind {
     Power,
     Input,
     Lights,
@@ -423,6 +441,7 @@ pub(crate) fn build_window(
         .collect();
 
     let preferences = preferences::Group::build(&dangerous);
+    preferences.set_tray_available(tray.is_some());
 
     let switcher = adw::ViewSwitcher::builder()
         .stack(&stack)
@@ -481,7 +500,7 @@ pub(crate) fn build_window(
         touchpad,
         touchscreen,
         preferences,
-        tray,
+        tray: RefCell::new(tray),
         daemon,
         feed,
         dangerous,

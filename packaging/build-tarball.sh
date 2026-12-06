@@ -33,6 +33,7 @@ mkdir -p "$stage"
 
 install -m755 target/release/frameguin target/release/frameguin-daemon install.sh "$stage/"
 cp -r data "$stage/data"
+install -Dm644 gnome-shell/metadata.json gnome-shell/extension.js -t "$stage/gnome-shell"
 cp LICENSE "$stage/"
 
 tar -cJf "target/dist/$name.tar.xz" -C target/dist "$name"

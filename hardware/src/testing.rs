@@ -220,6 +220,7 @@ pub const fn cap(milliamps: u32) -> ChargeCurrentLimit {
 )]
 pub struct EcCharger {
     pub limit: Mutex<u8>,
+    pub limit_reads: Mutex<usize>,
     pub caps: bool,
     pub lifted_on_sleep: bool,
     pub refusing: bool,
@@ -231,6 +232,7 @@ impl Default for EcCharger {
     fn default() -> Self {
         Self {
             limit: Mutex::new(100),
+            limit_reads: Mutex::default(),
             caps: true,
             lifted_on_sleep: false,
             refusing: false,
@@ -251,7 +253,12 @@ impl EcCharger {
 }
 
 impl Charger for EcCharger {
+    fn charge_limit_supported(&self) -> bool {
+        true
+    }
+
     fn charge_limit(&self) -> DeviceResult<u8> {
+        *self.limit_reads.lock().unwrap() += 1;
         Ok(*self.limit.lock().unwrap())
     }
 
